@@ -10,7 +10,7 @@ import Foundation
 import ScoutDBTesting
 import Testing
 
-@testable import ScoutDB
+@_spi(AggregateSeeding) @testable import ScoutDB
 
 @Suite("Aggregates")
 struct AggregatesTests {
@@ -143,6 +143,29 @@ struct AggregatesTests {
             aggregates: [AggregateDefinition(parts: 1)]
         )
         #expect(throws: SchemaError.invalidDefinition(.invalidParts(aggregate: "by_all"))) { try unspread.validate() }
+    }
+
+    @Test("Seeded shards appear in normal series without source records")
+    func seedAggregate() async throws {
+        let aggregate = AggregateDefinition(group: "product", date: "date", parts: 4)
+        try await publishPayment(aggregates: [aggregate])
+        let week = noon.weekStart
+        let date = week.hour(index: 12)
+        let vectors = [("app", 0, [12: 7.0]), ("app", 7, [12: 13.0]), ("web", 3, [12: 4.0])]
+
+        for _ in 0..<2 {
+            try await store.seedAggregate(
+                entity: "payment", aggregate: aggregate.name, week: week, shardCount: 8, vectors: vectors)
+        }
+
+        let points = try await store.query("payment")
+            .series(metric: .sum, group: "product", range: date..<week.hour(index: 13))
+        #expect(
+            points.sorted() == [
+                SeriesPoint(group: "app", date: date, value: 20),
+                SeriesPoint(group: "web", date: date, value: 4),
+            ])
+        #expect(try await ReadOperation(store: store, entity: "payment").records().isEmpty)
     }
 
     @Test("A min aggregate keeps the extremum an upsert lifted a record off")
