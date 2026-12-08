@@ -8,7 +8,7 @@
 import Foundation
 
 extension SchemaBuilder {
-    struct Declaration {
+    struct Declaration: Sendable {
         let name: String
         let type: FieldType
         let constraints: [FieldConstraint]

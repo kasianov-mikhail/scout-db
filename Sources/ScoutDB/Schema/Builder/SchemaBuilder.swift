@@ -22,7 +22,7 @@ import Foundation
 /// retyped fields move to a fresh slot, and omitted fields are closed — old
 /// records remain readable through their own version forever.
 ///
-public struct SchemaBuilder {
+public struct SchemaBuilder: Sendable {
     let entity: String
     let registry: SchemaRegistry
 

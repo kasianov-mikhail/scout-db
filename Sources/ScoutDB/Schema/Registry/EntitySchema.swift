@@ -60,9 +60,7 @@ public struct EntitySchema: Sendable, Equatable {
 extension EntitySchema {
     /// One aggregate of an entity, in the terms a caller declares it with.
     ///
-    /// A caller that publishes its declarations compares these with its own
-    /// to decide whether an `update()` is due, since an aggregate can change
-    /// while the fields stay the same.
+    /// Use `SchemaBuilder.reconcile()` to publish additional aggregates.
     ///
     public struct Aggregate: Sendable, Equatable {
         /// The field the aggregate groups by, or `nil` for one group over all records.

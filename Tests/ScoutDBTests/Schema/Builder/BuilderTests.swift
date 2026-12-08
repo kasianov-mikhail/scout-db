@@ -42,6 +42,40 @@ struct BuilderTests {
         }
     }
 
+    @Test("Reconciliation preserves newer declarations when an older client returns")
+    func reconcileOlderSchema() async throws {
+        let older = store.schema("probe").field("date", .timestamp)
+        let newer = older.field("context", .string, .ungrouped).count(by: "context", at: "date")
+
+        try await older.reconcile()
+        try await newer.reconcile()
+        let current = try await registry.definition(entity: "probe")
+        database.resetRequests()
+
+        try await older.reconcile()
+        try await newer.reconcile()
+
+        #expect(current.version == 2)
+        #expect(current.activeFields.map(\.name) == ["date", "context"])
+        #expect(current.aggregates.map(\.name) == ["by_context_at_date"])
+        #expect(try await registry.definition(entity: "probe") == current)
+        #expect(database.requests[.conditionalSave] == 0)
+    }
+
+    @Test("Concurrent reconciliations preserve both additions")
+    func reconcileConcurrentAdditions() async throws {
+        let initial = store.schema("probe").field("date", .timestamp)
+        try await initial.create()
+
+        async let left: Void = initial.field("left", .string, .ungrouped).reconcile()
+        async let right: Void = initial.field("right", .string, .ungrouped).reconcile()
+        _ = try await (left, right)
+
+        let current = try await registry.definition(entity: "probe")
+        #expect(current.version == 3)
+        #expect(Set(current.activeFields.map(\.name)) == ["date", "left", "right"])
+    }
+
     @Test("The schema builder assigns slots in declaration order")
     func slotAllocation() async throws {
         let definition = try await registry.definition(entity: "purchase")

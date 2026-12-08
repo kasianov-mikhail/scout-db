@@ -43,10 +43,14 @@ extension SchemaDescriptorEntry {
 
             record[Envelope.entity] = Self.namespace
             record[Envelope.uuid] = id.recordName
-            record[Envelope.version] = Int64(definition.version)
-            record[Slot.definition] = try JSONEncoder().encode(definition)
+            try apply(to: record)
 
             return record
         }
+    }
+
+    func apply(to record: CKRecord) throws {
+        record[Envelope.version] = Int64(definition.version)
+        record[Slot.definition] = try JSONEncoder().encode(definition)
     }
 }

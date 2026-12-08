@@ -39,6 +39,10 @@ extension SchemaBuilder {
     /// ```
     ///
     public func create() async throws {
+        try await registry.publish(definition: initialDefinition())
+    }
+
+    private func initialDefinition() throws -> EntityDefinition {
         var allocator = SlotAllocator(fields: [])
 
         let fields = try declarations.map {
@@ -58,13 +62,49 @@ extension SchemaBuilder {
             vectors.append(AggregateDefinition(group: field.name))
         }
 
-        try await registry.publish(
-            definition: EntityDefinition(
-                entity: entity,
-                version: 1,
-                fields: fields,
-                aggregates: vectors
-            )
+        return EntityDefinition(entity: entity, version: 1, fields: fields, aggregates: vectors)
+    }
+
+    /// Creates the entity or adds fields and aggregates whose names have not been published.
+    ///
+    /// Existing rules and retired fields are preserved. Use `update()` for a migration.
+    public func reconcile() async throws {
+        try await registry.reconcile(entity: entity) { previous in
+            guard let previous else {
+                return try initialDefinition()
+            }
+
+            return try additions(to: previous)
+        }
+    }
+
+    private func additions(to previous: EntityDefinition) throws -> EntityDefinition? {
+        let fieldNames = Set(previous.fields.map(\.name))
+        let aggregateNames = Set(previous.aggregates.map(\.name))
+        let newFields = declarations.filter { !fieldNames.contains($0.name) }
+        let newAggregates = aggregates.filter { !aggregateNames.contains($0.name) }
+
+        guard !newFields.isEmpty || !newAggregates.isEmpty else {
+            return nil
+        }
+
+        let version = previous.version + 1
+        var allocator = SlotAllocator(fields: previous.fields)
+        let added = try newFields.map { declaration in
+            let storage = try allocator.storage(declaration: declaration)
+            let field = FieldDefinition(declaration: declaration, storage: storage, since: version)
+            guard field.required != true || field.defaultValue != nil else {
+                throw SchemaError.missingField(field.name)
+            }
+            return field
+        }
+
+        let start = Date().nextHourStart
+        return EntityDefinition(
+            entity: entity,
+            version: version,
+            fields: previous.fields + added,
+            aggregates: previous.aggregates + newAggregates.map { $0.with(since: start) }
         )
     }
 

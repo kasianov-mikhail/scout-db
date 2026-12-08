@@ -67,6 +67,49 @@ public actor SchemaRegistry {
         }
     }
 
+    func reconcile(entity: String, proposal: @Sendable (EntityDefinition?) throws -> EntityDefinition?) async throws {
+        let id = SchemaDescriptorEntry.recordID(entity: entity)
+        for attempt in 1...4 {
+            let stored = try await database.fetchRecord(id: id)
+            let previous = try stored.map { try SchemaDescriptorEntry(record: $0).definition }
+            guard let next = try proposal(previous) else {
+                if let previous {
+                    remember(previous)
+                }
+                return
+            }
+
+            try next.validate()
+            let entry = SchemaDescriptorEntry(definition: next)
+            let record: CKRecord
+
+            if let stored {
+                try entry.apply(to: stored)
+                record = stored
+            } else {
+                record = try entry.record
+            }
+
+            do {
+                guard let result = try await database.saveIfUnchanged([record]).first else {
+                    throw SchemaError.malformedRecord(id.recordName)
+                }
+
+                _ = try result.1.get()
+                remember(next)
+                return
+            } catch  where attempt < 4 && RecordConflictError(error: error) != nil {
+                continue
+            }
+        }
+    }
+
+    private func remember(_ definition: EntityDefinition) {
+        if (cache[definition.entity]?.version ?? 0) <= definition.version {
+            cache[definition.entity] = definition
+        }
+    }
+
     func publish(definition: EntityDefinition) async throws {
         try definition.validate()
         let record = try SchemaDescriptorEntry(definition: definition).record
