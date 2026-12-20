@@ -20,8 +20,8 @@ extension QueryBuilder {
     /// An hour nothing wrote has no cell and no point: the series is sparse,
     /// and a gap is a gap rather than a zero. `metric` and `group` pick the
     /// declared aggregate as they do for a total, `.average` divides the `sum`
-    /// aggregate by the count one hour by hour, and the only clause a vector
-    /// read honors is an equality filter on the grouping field.
+    /// aggregate by the count one hour by hour. Use `.equals` or `.in` on
+    /// the grouping field to read only the selected groups.
     ///
     /// ```swift
     /// let revenue = try await store.query("purchase")

@@ -14,6 +14,10 @@ struct VectorReader {
     let aggregate: AggregateDefinition
 
     func rows(groups: [String]?, range: Range<Date>? = nil) async throws -> [VectorRow] {
+        if groups?.isEmpty == true {
+            return []
+        }
+
         let fetch = VectorFetch(
             database: database,
             entity: definition.entity,

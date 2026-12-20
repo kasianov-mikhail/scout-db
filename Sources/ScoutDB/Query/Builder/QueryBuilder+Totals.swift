@@ -18,10 +18,10 @@ extension QueryBuilder {
     /// count aggregate over the same grouping, and needs both declared, over a
     /// field that is `required` or carries a default — the count divides in
     /// every record of the group, so one missing the field would pull the mean
-    /// down rather than stay out of it. The
-    /// only clause a vector read can honor is an equality filter on the grouping
-    /// field, which narrows it to that group server-side; any other filter
-    /// throws rather than being quietly dropped.
+    /// down rather than stay out of it.
+    ///
+    /// Use `.equals` or `.in` on the grouping field to select groups.
+    /// Other filters throw.
     ///
     /// ```swift
     /// let revenue = try await store.query("purchase")

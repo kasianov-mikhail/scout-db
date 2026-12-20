@@ -125,6 +125,65 @@ struct SeriesQueryTests {
         #expect(points.map(\.group) == ["app", "app"])
     }
 
+    @Test("Selected groups share one index head and one vector fetch")
+    func selectedGroups() async throws {
+        try await write(("other", 99, noon))
+        database.resetRequests()
+
+        let query = store.query("payment").filter("product", .in, .strings(["pro", "missing", "app", "pro"]))
+        let points = try await query.series("amount", metric: .sum, group: "product", range: week)
+
+        #expect(points.map(\.group) == ["app", "pro", "app"])
+        #expect(points.map(\.value) == [5, 25, 15])
+        #expect(database.requests[.fetch] == 2)
+        #expect(database.requests.records == 3)
+        #expect(database.requests[.query] == 0)
+
+        let totals = try await query.totals("amount", metric: .sum, group: "product")
+        #expect(totals == [AggregateTotal(group: "app", value: 20), AggregateTotal(group: "pro", value: 25)])
+    }
+
+    @Test("Membership filters intersect with each other and with equality")
+    func intersectingFilters() async throws {
+        try await write(("app", 25, noon))
+
+        let query = store.query("payment")
+            .filter("product", .in, .strings(["app", "pro"]))
+            .filter("product", .in, .strings(["app", "other"]))
+        let points = try await query.series("amount", metric: .average, group: "product", range: week)
+        #expect(points.map(\.group) == ["app", "app"])
+        #expect(points.map(\.value) == [15, 15])
+
+        database.resetRequests()
+        let totals = try await query.filter("product" == "pro").totals(metric: .sum, group: "product")
+        #expect(totals.isEmpty)
+        #expect(database.requests.total == 0)
+    }
+
+    @Test("An empty group list reads no vectors")
+    func emptyMembership() async throws {
+        database.resetRequests()
+        let points = try await store.query("payment")
+            .filter("product", .in, .strings([]))
+            .series(metric: .sum, group: "product", range: week)
+
+        #expect(points.isEmpty)
+        #expect(database.requests.total == 0)
+    }
+
+    @Test("A group list larger than one batch preserves sparse results")
+    func multipleBatches() async throws {
+        let products = (0..<400).map { "missing-\($0)" } + ["pro"]
+        database.resetRequests()
+        let points = try await store.query("payment")
+            .filter("product", .in, .strings(products))
+            .series("amount", metric: .sum, group: "product", range: week)
+
+        #expect(points == [SeriesPoint(group: "pro", date: noon, value: 25)])
+        #expect(database.requests[.fetch] == 3)
+        #expect(database.requests[.query] == 0)
+    }
+
     @Test("An average divides the total by the count hour by hour")
     func averagePerHour() async throws {
         try await write(("app", 25, noon))

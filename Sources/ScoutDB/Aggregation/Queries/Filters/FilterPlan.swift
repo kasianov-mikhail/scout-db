@@ -87,7 +87,7 @@ extension FilterPlan {
 }
 
 extension ClientFilter {
-    fileprivate var groupKeys: Set<String>? {
+    var groupKeys: Set<String>? {
         membershipValues.map { Set($0.map(\.canonical)) }
     }
 }
