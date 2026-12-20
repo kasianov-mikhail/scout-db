@@ -31,16 +31,14 @@ struct AggregateMatch {
             throw SchemaError.unsupportedQuery(.disjunctionUnsupported)
         }
 
-        var narrowed: [String]?
+        var narrowed: Set<String>?
         for filter in branches[0] {
-            guard let group, filter.field == group, filter.op == .equals else {
-                throw SchemaError.unsupportedQuery(
-                    .equalityOnly(group: group)
-                )
+            guard let group, filter.field == group, let keys = filter.groupKeys else {
+                throw SchemaError.unsupportedQuery(.groupMembershipOnly(group: group))
             }
-            let key = filter.value.canonical
-            narrowed = narrowed.map { $0.contains(key) ? [key] : [] } ?? [key]
+            narrowed = narrowed?.intersection(keys) ?? keys
         }
-        return narrowed
+
+        return narrowed.map(Array.init)
     }
 }

@@ -15,7 +15,7 @@ enum QueryFault: Equatable, Sendable {
     case unpageableField(String)
     case nonNumericField(String)
     case disjunctionUnsupported
-    case equalityOnly(group: String?)
+    case groupMembershipOnly(group: String?)
     case noAggregate(entity: String, grouping: String?, folding: String?)
     case averageOfOptional(String)
     case noHistogram(entity: String, field: String)
@@ -40,8 +40,8 @@ extension QueryFault: CustomStringConvertible {
             "Field '\(field)' is not numeric"
         case .disjunctionUnsupported:
             "An aggregate reads a vector and cannot honor a disjunction"
-        case .equalityOnly(let group):
-            "An aggregate reads a vector and can only be filtered by an equal '\(group ?? "group")'"
+        case .groupMembershipOnly(let group):
+            "A vector read accepts only .equals and .in filters on '\(group ?? "group")'"
         case .noAggregate(let entity, let grouping, let folding):
             "Entity '\(entity)' keeps no aggregate "
                 + [grouping.map { "grouped by '\($0)'" }, folding.map { "folding '\($0)'" }]

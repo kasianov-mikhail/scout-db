@@ -139,7 +139,8 @@ let orders = try await store.query("purchase")
 - Omit the field to read the count of records per group. The metric is then `.sum`.
 - `metric` chooses which aggregate answers: `.sum`, `.min`, `.max` or `.average`. `.average` divides
   the `sum` aggregate by the count aggregate of the same grouping.
-- The only filter allowed is an equality on the grouping field. Any other filter throws.
+- Use `.equals` or `.in` on the grouping field. Repeated filters select the intersection of their
+  keys. An empty list selects no groups. Other filters throw.
 - `AggregateTotal` is `Comparable` by group, so `totals.sorted()` orders the rows by group.
 
 ## Series
@@ -151,6 +152,7 @@ let now = Date.now
 let lastWeek = now.addingTimeInterval(-7 * 24 * 3600)..<now
 
 let hourly = try await store.query("purchase")
+    .filter("product_id", .in, .strings(["sku-42", "sku-85"]))
     .series("amount", metric: .sum, group: "product_id", range: lastWeek)
 ```
 
