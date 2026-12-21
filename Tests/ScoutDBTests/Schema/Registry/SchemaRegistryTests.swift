@@ -27,6 +27,63 @@ struct SchemaRegistryTests {
             .create()
     }
 
+    @Test("Prefetch batches distinct schemas and reuses the registry cache")
+    func prefetchSchemas() async throws {
+        try await store.schema("customer").field("name", .string).create()
+        let reader = SchemaRegistry(database: database)
+        database.resetRequests()
+
+        try await reader.prefetchSchemas(for: ["customer", "purchase", "purchase"])
+        try await reader.prefetchSchemas(for: ["purchase"])
+        #expect(try await reader.schema(for: "customer").entity == "customer")
+        #expect(try await reader.schema(for: "purchase").entity == "purchase")
+        #expect(database.requests.total == 1)
+        #expect(database.requests.records == 2)
+    }
+
+    @Test("Prefetch respects the batch limit and leaves missing descriptors uncached")
+    func missingSchemas() async throws {
+        database.resetRequests()
+        try await registry.prefetchSchemas(for: [])
+        #expect(database.requests.total == 0)
+        try await registry.prefetchSchemas(for: (0...maxBatchSize).map { "item\($0)" })
+        #expect(database.requests.total == 2)
+
+        try await EntityStore(database: database, registry: SchemaRegistry(database: database))
+            .schema("item0").field("name", .string).create()
+        #expect(try await registry.publishedSchema(for: "item0")?.entity == "item0")
+    }
+
+    @Test("A failed batch can be retried without losing published schemas")
+    func prefetchRetry() async throws {
+        let reader = SchemaRegistry(database: database)
+        database.errors = [CKError(.networkUnavailable)]
+        await #expect(throws: CKError.self) {
+            try await reader.prefetchSchemas(for: ["purchase"])
+        }
+
+        try await reader.prefetchSchemas(for: ["purchase"])
+        #expect(try await reader.schema(for: "purchase").entity == "purchase")
+    }
+
+    @Test("A descriptor for the wrong entity cannot populate the registry")
+    func mismatchedDescriptor() async throws {
+        let wrong = CKRecord(recordType: "Entity", recordID: SchemaDescriptorEntry.recordID(entity: "other"))
+        let purchase = try #require(database.records.first)
+        wrong[Envelope.entity] = SchemaDescriptorEntry.namespace
+        wrong["b_00"] = purchase["b_00"]
+        try await database.modifyRecords(saving: [wrong], deleting: [])
+
+        let reader = SchemaRegistry(database: database)
+        await #expect(throws: SchemaError.malformedRecord(wrong.recordID.recordName)) {
+            try await reader.prefetchSchemas(for: ["purchase", "other"])
+        }
+
+        database.resetRequests()
+        _ = try await reader.schema(for: "purchase")
+        #expect(database.requests.total == 1)
+    }
+
     @Test("A descriptor is an Entity record under the reserved namespace")
     func descriptorShape() async throws {
         let name = SchemaDescriptorEntry.recordID(entity: "purchase").recordName
