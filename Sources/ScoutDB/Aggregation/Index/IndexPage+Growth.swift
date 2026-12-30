@@ -10,24 +10,30 @@ import Foundation
 private let pageByteLimit = 750_000
 
 extension IndexPage {
-    func adding(_ additions: Self, at index: VectorIndex, creating: Bool, contended: Bool) throws -> (data: Data?, children: [VectorIndex: IndexPage]) {
+    func adding(_ additions: Self, at index: VectorIndex, creating: Bool, contended: Bool) throws -> (page: Self, data: Data?, children: [VectorIndex: IndexPage]) {
         let encoder = JSONEncoder()
 
         if !sealed {
             let merged = merging(other: additions)
             guard creating || merged != self else {
-                return (nil, [:])
+                return (self, nil, [:])
             }
 
             let data = try encoder.encode(merged)
+            // Heads cannot split. Decline optional group growth before it crowds out future weeks.
+            if index.week == nil && data.count > pageByteLimit && additions.weeks.isEmpty {
+                if additions.shards.keys.contains(where: { $0.contains("|") }) {
+                    return (self, nil, [:])
+                }
+            }
             if index.week == nil || (!contended && data.count <= pageByteLimit) {
-                return (data, [:])
+                return (merged, data, [:])
             }
         }
 
         let missing = Set(additions.groups).subtracting(groups)
         guard !missing.isEmpty else {
-            return (nil, [:])
+            return (self, nil, [:])
         }
 
         if missing.count == 1, let group = missing.first {
@@ -41,7 +47,7 @@ extension IndexPage {
         let closed = IndexPage(weeks: weeks, groups: groups, shards: shards, sealed: true)
         let data = sealed ? nil : try encoder.encode(closed)
 
-        return (data, try index.descendants(for: missing))
+        return (closed, data, try index.descendants(for: missing))
     }
 
     private func merging(other: Self) -> Self {

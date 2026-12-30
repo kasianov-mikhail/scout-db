@@ -34,6 +34,7 @@ struct GroupShardCompatibilityTests {
         let aggregate = "by_model_at_date"
         let head = LegacyDB.VectorIndex(entity: "session", aggregate: aggregate)
         let old = writer
+
         try await old.schema("session")
             .field("model", .string, .ungrouped)
             .field("date", .timestamp, .ungrouped)
@@ -45,13 +46,11 @@ struct GroupShardCompatibilityTests {
         current.records = previous.records
         #expect(try await reader.query("session").totals(metric: .sum, group: "model").map(\.value) == [1])
 
-        // Model the extra vector of a group-aware writer without enabling growth on the read-only upgrade.
-        let slot = ScoutDB.VectorSlot(entity: "session", aggregate: aggregate, group: "hot", shard: 7, part: 0, week: week)
-        let vector = CKRecord(recordType: ScoutDB.VectorSlot.recordType, recordID: slot.recordID)
-        vector[ScoutDB.VectorSlot.cellKeys[0]] = 1.0
-        try await current.modifyRecords(saving: [vector], deleting: [])
-        let extensionPage = ScoutDB.IndexPage(weeks: [], groups: [], shards: [key + "|hot": 8])
-        try await current.write(wanted: [ScoutDB.VectorIndex(entity: "session", aggregate: aggregate): extensionPage])
+        let index = ScoutDB.VectorIndex(entity: "session", aggregate: aggregate)
+        let page = ScoutDB.IndexPage(weeks: [], groups: [], shards: [key + "|hot": 8])
+        try await current.write(wanted: [index: page])
+        let first = ScoutDB.EntityWrite(values: ["model": .string("hot"), "date": .date(week)], uuid: "w")
+        try await reader.write([first], entity: "session")
 
         previous.records = current.records
         let weekly = LegacyDB.IndexPage(weeks: [], groups: [], shards: [key: 4])
@@ -74,12 +73,21 @@ struct GroupShardCompatibilityTests {
         let points = try await selected.series(metric: .sum, group: "model", range: week..<week.addingTimeInterval(3600))
         #expect(points.map(\.value) == [3])
 
-        // This ID maps to shard 7 at width 8. The upgraded reader must still write to weekly shard 3.
+        // Both new UUIDs map to shard 7 even after the older writer raises the weekly floor to 4.
         let entry = ScoutDB.EntityWrite(values: ["model": .string("hot"), "date": .date(week)], uuid: "o")
         try await reader.write([entry], entity: "session")
+        try await reader.write([first, entry], entity: "session")
+        let slot = ScoutDB.VectorSlot(entity: "session", aggregate: aggregate, group: "hot", shard: 7, part: 0, week: week)
+        let vector = try #require(try await current.fetchRecord(id: slot.recordID))
+        #expect(vector[ScoutDB.VectorSlot.cellKeys[0]] as? Double == 2)
+
         previous.records = current.records
         let legacyTotals = try await writer.query("session").totals(metric: .sum, group: "model")
-        #expect(legacyTotals.map(\.value) == [3, 1])
+        #if GROUP_SHARD_READER
+            #expect(legacyTotals.map(\.value) == [4, 1])
+        #else
+            #expect(legacyTotals.map(\.value) == [2, 1])
+        #endif
         #expect(try await query.totals(metric: .sum, group: "model").map(\.value) == [4, 1])
     }
 }
