@@ -11,16 +11,16 @@ import Foundation
 private let maxIndexRetry = 3
 
 extension CloudDatabase {
-    func write(wanted: [VectorIndex: IndexPage], prefetched: [CKRecord]? = nil) async throws {
+    func write(wanted: [VectorIndex: IndexPage], prefetched: [CKRecord]? = nil, hints: ShardHints? = nil) async throws {
         var level = wanted
         var initial = prefetched
         while !level.isEmpty {
-            level = try await writeLevel(level, prefetched: initial)
+            level = try await writeLevel(level, prefetched: initial, hints: hints)
             initial = nil
         }
     }
 
-    private func writeLevel(_ wanted: [VectorIndex: IndexPage], prefetched: [CKRecord]?) async throws -> [VectorIndex: IndexPage] {
+    private func writeLevel(_ wanted: [VectorIndex: IndexPage], prefetched: [CKRecord]?, hints: ShardHints?) async throws -> [VectorIndex: IndexPage] {
         let fetched: [CKRecord]
         if let prefetched {
             fetched = prefetched
@@ -29,6 +29,7 @@ extension CloudDatabase {
         }
         var stored = Dictionary(uniqueKeysWithValues: fetched.map { ($0.recordID, $0) })
 
+        var confirmed: [VectorIndex: IndexPage] = [:]
         var pending = wanted
         var next: [VectorIndex: IndexPage] = [:]
 
@@ -54,6 +55,9 @@ extension CloudDatabase {
                     indexes[id] = index
                 }
 
+                if hints != nil, !additions.shards.isEmpty {
+                    confirmed[index] = update.page
+                }
                 next.merge(update.children) { _, latest in latest }
             }
 
@@ -79,6 +83,9 @@ extension CloudDatabase {
 
         guard pending.isEmpty else {
             throw VectorIndexError.contended
+        }
+        if !confirmed.isEmpty {
+            hints?.remember(confirmed)
         }
         return next
     }

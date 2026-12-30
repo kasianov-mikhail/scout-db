@@ -10,20 +10,22 @@ import Foundation
 struct ShardPlan: Equatable {
     let aggregate: AggregateDefinition
     private let grown: [Int64: Int]
-    private var groupWidths: [String: Int] = [:]
+    private let groupWidths: [String: Int]
+    private let predictions: [String: Int]
 
-    init(aggregate: AggregateDefinition, head: IndexPage?) {
+    init(aggregate: AggregateDefinition, head: IndexPage?, predictions: [String: Int] = [:]) {
+        let widths = head?.shards ?? [:]
         var weeks: [Int64: Int] = [:]
-        for (key, value) in head?.shards ?? [:] {
+        for (key, value) in widths {
             if let week = Int64(key) {
                 weeks[week] = Swift.max(weeks[week] ?? value, value)
-            } else if key.contains("|") {
-                groupWidths[key] = value
             }
         }
 
         self.aggregate = aggregate
         self.grown = weeks
+        self.groupWidths = widths.count > weeks.count ? widths : [:]
+        self.predictions = predictions
     }
 
     func count(week: Date) -> Int? {
@@ -31,12 +33,27 @@ struct ShardPlan: Equatable {
     }
 
     // Older writers can use any shard in the weekly range, even for a narrower group.
-    func shards(for key: VectorKey) -> Range<Int> {
-        let weekly = count(week: key.week) ?? 1
-        guard !groupWidths.isEmpty else {
-            return 0..<max(weekly, 1)
+    func count(for key: VectorKey) -> Int? {
+        let weekly = count(week: key.week)
+        guard !groupWidths.isEmpty || !predictions.isEmpty else {
+            return weekly
         }
-        let width = groupWidths["\(key.week.millisecondsSince1970)|\(key.group)"] ?? 1
-        return 0..<max(1, weekly, width)
+
+        let name = key.shardKey
+        let group = predictions.isEmpty ? groupWidths[name] : predictions[contentDigest(components: [name])]
+        guard let group else {
+            return weekly
+        }
+        return max(weekly ?? 1, group)
+    }
+
+    func shards(for key: VectorKey) -> Range<Int> {
+        0..<max(1, count(for: key) ?? 1)
+    }
+}
+
+extension VectorKey {
+    var shardKey: String {
+        "\(week.millisecondsSince1970)|\(group)"
     }
 }

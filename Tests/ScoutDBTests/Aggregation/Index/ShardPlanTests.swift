@@ -59,14 +59,43 @@ struct ShardPlanTests {
         #expect(shardPlan(shards: nil, grown: ["not-a-week": 8]).count(week: week) == nil)
     }
 
-    @Test("A slot that lost enough races doubles its week, starting from the plan it had")
-    func raisedDoublesTheContendedWeek() {
+    @Test("A contended group doubles independently from the schema floor")
+    func raisedDoublesTheContendedGroup() {
         let slot = slot(aggregate: "by_product", group: "app")
         let layout = ShardLayout([shardPlan(shards: 4)])
 
         let raised = layout.raised(lost: [slot: 3])
 
-        #expect(raised == [slot.headIndex: IndexPage(weeks: [], groups: [], shards: [key: 8])])
+        #expect(raised == [slot.headIndex: IndexPage(weeks: [], groups: [], shards: [key + "|app": 8])])
+    }
+
+    @Test("Several contended shards double their group only once and leave quiet groups alone")
+    func parallelGrowth() {
+        let plan = shardPlan(shards: 2, grown: [key: 4, key + "|app|pro": 8])
+        let first = slot(aggregate: "by_product", group: "app|pro")
+        let second = VectorSlot(entity: "payment", aggregate: "by_product", group: "app|pro", shard: 7, part: 0, week: week)
+        let empty = slot(aggregate: "by_product", group: "")
+        let quiet = slot(aggregate: "by_product", group: "rare")
+
+        let raised = ShardLayout([plan]).raised(lost: [first: 3, second: 5, empty: 3, quiet: 2])
+        #expect(raised[first.headIndex]?.shards == [key + "|app|pro": 16, key + "|": 8])
+    }
+
+    @Test("An oversized growth request preserves existing widths and leaves room for later weeks")
+    func oversizedGrowth() throws {
+        let index = VectorIndex(entity: "payment", aggregate: "by_product")
+        let page = IndexPage(weeks: [week.millisecondsSince1970], groups: [], shards: [key + "|app": 8])
+        let large = key + "|" + String(repeating: "x", count: 750_000)
+        let growth = IndexPage(weeks: [], groups: [], shards: [large: 2])
+        let skipped = try page.adding(growth, at: index, creating: false, contended: false)
+        #expect(skipped.data == nil)
+        #expect(skipped.children.isEmpty)
+
+        let next = IndexPage(weeks: [other.millisecondsSince1970], groups: [])
+        let update = try page.adding(next, at: index, creating: false, contended: false)
+        let saved = try JSONDecoder().decode(IndexPage.self, from: #require(update.data))
+        #expect(saved.shards == page.shards)
+        #expect(saved.weeks == [week.millisecondsSince1970, other.millisecondsSince1970])
     }
 
     @Test("A slot under the threshold, or of an unplanned aggregate, raises from one")

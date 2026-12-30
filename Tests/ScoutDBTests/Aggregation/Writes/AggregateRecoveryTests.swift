@@ -59,6 +59,29 @@ struct AggregateRecoveryTests {
         try verifyCleanup()
     }
 
+    @Test("Recovery finishes the original shard after its group grows", arguments: ["before", "lost"])
+    func growthDuringRecovery(failure: String) async throws {
+        try await prepare()
+        let database = InterruptedWrites(backing: backing, failure: failure)
+        let batch = [payment("g", "a")]
+        await #expect(throws: CKError.self) {
+            try await store(database).write(batch, entity: "payment")
+        }
+        #expect(database.interrupted)
+
+        let week = date.weekStart
+        let index = VectorIndex(entity: "payment", aggregate: "by_product_at_date")
+        let page = IndexPage(weeks: [], groups: [], shards: ["\(week.millisecondsSince1970)|a": 8])
+        try await backing.write(wanted: [index: page])
+        try await store(backing).write(batch, entity: "payment")
+        try await store(backing).write(batch, entity: "payment")
+
+        let moved = VectorSlot(entity: "payment", aggregate: index.aggregate, group: "a", shard: 7, part: 0, week: week)
+        #expect(try await backing.fetchRecord(id: moved.recordID) == nil)
+        #expect(try await totals() == ["a": 2, "b": 1])
+        try verifyCleanup()
+    }
+
     @Test("An overlapping write and split retries preserve every contribution", arguments: ["lost", "before", "source"])
     func splitRetry(failure: String) async throws {
         try await prepare()

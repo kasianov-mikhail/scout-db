@@ -157,6 +157,21 @@ struct ShardLayoutDeltasTests {
         #expect(deltas.values.reduce(0) { $0 + $1.cells.values.reduce(0, +) } == 20)
     }
 
+    @Test("A move uses each group's own width and the weekly floor")
+    func movingBetweenGroups() {
+        let key = String(noon.weekStart.millisecondsSince1970)
+        let aggregate = AggregateDefinition(group: "product", date: "date", shards: 2)
+        let head = IndexPage(weeks: [], groups: [], shards: [key: 4, key + "|app|pro": 8])
+        let layout = ShardLayout([ShardPlan(aggregate: aggregate, head: head)])
+        let hot = payment("g", product: "app|pro", date: noon)
+        let cold = payment("g", product: "rare", date: noon)
+
+        let changes = layout.deltas(old: [hot], new: [cold], now: nextWeek)
+        #expect(changes[slot(aggregate.name, group: "app|pro", shard: 7)]?.cells[noon.hourOfWeek] == -1)
+        #expect(changes[slot(aggregate.name, group: "rare", shard: 3)]?.cells[noon.hourOfWeek] == 1)
+        #expect(layout.deltas(old: [hot], new: [hot], now: nextWeek).isEmpty)
+    }
+
     @Test("A shard follows the record's uuid, so a rewrite lands on the slot it left")
     func shardFollowsTheUUID() {
         let aggregates = [AggregateDefinition(shards: 4)]

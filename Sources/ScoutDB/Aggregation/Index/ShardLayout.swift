@@ -21,9 +21,16 @@ struct ShardLayout {
 
         for (slot, count) in lost where count >= growthThreshold {
             let index = slot.headIndex
-            let key = String(slot.week.millisecondsSince1970)
-            let standing = raised[index]?[key] ?? plans[slot.aggregate]?.count(week: slot.week) ?? 1
+            let plan = plans[slot.aggregate]
+            let vector = VectorKey(group: slot.group, week: slot.week)
+            let grouped = plan?.aggregate.groupBy != nil || plan?.aggregate.measure?.histogram != nil
+            let key = grouped ? vector.shardKey : String(slot.week.millisecondsSince1970)
 
+            // Several shards of the same group can lose races in one batch.
+            let standing = max(1, plan?.count(for: vector) ?? 1)
+            guard standing <= Int.max / 2 else {
+                continue
+            }
             raised[index, default: [:]][key] = standing * 2
         }
 

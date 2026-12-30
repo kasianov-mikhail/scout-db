@@ -25,7 +25,7 @@ struct VectorAggregator {
         // Old groups and shards that grew are resolved from the actual layout.
         let reserved = min(ids.count, 100) + heads.count
         if reserved < maxBatchSize {
-            let initial = layout(entity: entity) { cached[$0] ?? saved?.page($0) }
+            let initial = layout(entity: entity, saved: saved) { cached[$0] }
             let candidates = initial.deltas(old: [], new: records, now: now)
             if reserved + candidates.count <= maxBatchSize {
                 wanted += candidates.keys.map(\.recordID)
@@ -49,11 +49,15 @@ struct VectorAggregator {
         layout(entity: entity) { heads[$0]?.indexPage }
     }
 
-    private func layout(entity: String, page: (CKRecord.ID) -> IndexPage?) -> ShardLayout {
+    private func layout(entity: String, saved: ShardHints.Snapshot? = nil, page: (CKRecord.ID) -> IndexPage?) -> ShardLayout {
         ShardLayout(
             aggregates.map { aggregate in
                 let id = VectorIndex(entity: entity, aggregate: aggregate.name).recordID
-                return ShardPlan(aggregate: aggregate, head: page(id))
+                let head = page(id)
+                if head == nil, let saved {
+                    return saved.plan(aggregate: aggregate, id: id)
+                }
+                return ShardPlan(aggregate: aggregate, head: head)
             }
         )
     }
@@ -63,10 +67,7 @@ struct VectorAggregator {
             result[slot] = outcome.lost[slot.recordID]
         }
         let raised = layout.raised(lost: lost)
-        try await database.write(wanted: raised)
-        if !raised.isEmpty {
-            hints?.remember(raised)
-        }
+        try await database.write(wanted: raised, hints: hints)
 
         for index in raised.keys {
             await slots.forget(id: index.recordID)
