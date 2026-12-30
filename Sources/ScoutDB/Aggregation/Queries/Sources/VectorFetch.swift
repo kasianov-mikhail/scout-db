@@ -30,7 +30,7 @@ struct VectorFetch {
         var named: [CKRecord.ID: VectorKey] = [:]
 
         for key in keys {
-            for shard in plan.shards(week: key.week) {
+            for shard in plan.shards(for: key) {
                 let slot = VectorSlot(key: key, entity: entity, aggregate: aggregate, shard: shard)
                 named[slot.recordID] = key
             }

@@ -42,7 +42,8 @@ struct VectorSlot: Hashable {
 }
 
 extension VectorSlot {
-    init?(entityRecord: EntityRecord, aggregate: AggregateDefinition, week: Date, shards: Int?) {
+    init?(entityRecord: EntityRecord, plan: ShardPlan, week: Date) {
+        let aggregate = plan.aggregate
         let group: String
 
         if let histogram = aggregate.measure?.histogram {
@@ -58,7 +59,7 @@ extension VectorSlot {
             entity: entityRecord.entity,
             aggregate: aggregate.name,
             group: group,
-            shard: shards.map(entityRecord.uuid.bucket),
+            shard: plan.count(for: VectorKey(group: group, week: week)).map(entityRecord.uuid.bucket),
             part: group.bucket(count: aggregate.partCount),
             week: week
         )

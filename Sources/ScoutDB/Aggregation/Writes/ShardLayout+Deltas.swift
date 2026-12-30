@@ -18,14 +18,7 @@ extension ShardLayout {
                     let stamp = aggregate.stamp(entityRecord: entityRecord, now: now)
                     let week = stamp.weekStart
 
-                    let slot = VectorSlot(
-                        entityRecord: entityRecord,
-                        aggregate: aggregate,
-                        week: week,
-                        shards: plan.count(week: week)
-                    )
-
-                    guard let slot else {
+                    guard let slot = VectorSlot(entityRecord: entityRecord, plan: plan, week: week) else {
                         continue
                     }
                     guard let one = aggregate.delta(entityRecord: entityRecord, hour: stamp.hourOfWeek) else {

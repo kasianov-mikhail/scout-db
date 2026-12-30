@@ -8,6 +8,8 @@
 import Foundation
 
 private let growthThreshold = 3
+private let acceleratedThreshold = 2
+private let acceleratedGrowthLimit = 64
 
 struct ShardLayout {
     let plans: [String: ShardPlan]
@@ -19,11 +21,24 @@ struct ShardLayout {
     func raised(lost: [VectorSlot: Int]) -> [VectorIndex: IndexPage] {
         var raised: [VectorIndex: [String: Int]] = [:]
 
-        for (slot, count) in lost where count >= growthThreshold {
+        for (slot, count) in lost where count >= acceleratedThreshold {
             let index = slot.headIndex
-            let key = String(slot.week.millisecondsSince1970)
-            let standing = raised[index]?[key] ?? plans[slot.aggregate]?.count(week: slot.week) ?? 1
+            let plan = plans[slot.aggregate]
+            let vector = VectorKey(group: slot.group, week: slot.week)
+            let grouped = plan?.aggregate.groupBy != nil || plan?.aggregate.measure?.histogram != nil
+            let key = grouped ? vector.shardKey : String(slot.week.millisecondsSince1970)
 
+            let standing = plan?.count(for: vector) ?? 1
+            // A weekly increase from another writer does not signal contention in this group.
+            let floor = max(1, plan?.count(week: slot.week) ?? 1)
+            let accelerate = grouped && standing > floor && standing < acceleratedGrowthLimit
+            let threshold = accelerate ? acceleratedThreshold : growthThreshold
+
+            guard count >= threshold, standing > 0, standing <= Int.max / 2 else {
+                continue
+            }
+
+            // Start from the same plan for every slot so each group or week doubles only once.
             raised[index, default: [:]][key] = standing * 2
         }
 

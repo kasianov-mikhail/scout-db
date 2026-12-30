@@ -199,6 +199,25 @@ struct VectorWritesTests {
         try await aggregator.rebalance(old: [], new: [payment(amount: 3)])
     }
 
+    @Test("Three conflicts spread only the affected product on the next write")
+    func productContention() async throws {
+        let aggregate = AggregateDefinition(group: "product", date: "date")
+        let writer = aggregator(aggregate, slots: VectorCache())
+        try await writer.rebalance(old: [], new: payments(["pro"]))
+        let server = try #require(slots.first)
+        database.writeErrors = (0..<3).map { _ in RecordConflictError(serverRecord: server.duplicate()) }
+        try await writer.rebalance(old: [], new: payments(["pro"]))
+
+        let week = noon.weekStart
+        #expect(try headShards(aggregate.name) == ["\(week.millisecondsSince1970)|pro": 2])
+        try await writer.rebalance(old: [], new: payments(["pro", "pro", "rare", "rare"]))
+        let groups = ["pro", "pro", "rare"]
+        let ids = zip(groups, [0, 1, 0]).map { group, shard in
+            VectorSlot(entity: "payment", aggregate: aggregate.name, group: group, shard: shard, part: 0, week: week).recordID
+        }
+        #expect(Set(slots.map(\.recordID)) == Set(ids))
+    }
+
     @Test("A week whose slot keeps losing races doubles, and the writer spreads over it next time")
     func contentionDoublesTheWeek() async throws {
         let cache = VectorCache()

@@ -24,12 +24,11 @@ struct ShardHints: Sendable {
     struct Snapshot: Codable, Equatable {
         let week: Int64
         let widths: [String: Int]
+        let groups: [String: [String: Int]]?
 
-        func page(_ id: CKRecord.ID) -> IndexPage? {
-            guard let count = widths[id.recordName], count > 1 else {
-                return nil
-            }
-            return IndexPage(weeks: [], groups: [], shards: [String(week): count])
+        func plan(aggregate: AggregateDefinition, id: CKRecord.ID) -> ShardPlan {
+            let page = widths[id.recordName].map { IndexPage(weeks: [], groups: [], shards: [String(week): $0]) }
+            return ShardPlan(aggregate: aggregate, head: page, predictions: groups?[id.recordName] ?? [:])
         }
     }
 
@@ -44,14 +43,31 @@ struct ShardHints: Sendable {
         return saved.week == week ? saved : nil
     }
 
-    func update(pages: [CKRecord.ID: IndexPage], week: Int64, previous: Snapshot?) {
+    func update(pages: [CKRecord.ID: IndexPage], week: Int64, previous: Snapshot?, merging: Bool = false) {
         var widths = previous?.widths ?? [:]
+        var groups = previous?.groups ?? [:]
+        let key = String(week)
+
         for (id, page) in pages {
-            widths[id.recordName] = page.shards[String(week)]
+            let name = id.recordName
+            if !merging {
+                widths[name] = nil
+                groups[name] = nil
+            }
+            if let count = page.shards[key] {
+                widths[name] = max(widths[name] ?? 1, count)
+            }
+
+            // Keep raw group names out of the on-disk cache.
+            for (group, count) in page.shards where group.hasPrefix(key + "|") {
+                let digest = contentDigest(components: [group])
+                let known = groups[name]?[digest] ?? 1
+                groups[name, default: [:]][digest] = max(known, count)
+            }
         }
 
-        let next = Snapshot(week: week, widths: widths)
-        guard next != previous, previous != nil || !widths.isEmpty else {
+        let next = Snapshot(week: week, widths: widths, groups: groups.isEmpty ? nil : groups)
+        guard next != previous, previous != nil || !widths.isEmpty || !groups.isEmpty else {
             return
         }
 
@@ -60,18 +76,7 @@ struct ShardHints: Sendable {
 
     func remember(_ raised: [VectorIndex: IndexPage]) {
         let week = Date().weekStart.millisecondsSince1970
-        let previous = load(week: week)
-        var pages: [CKRecord.ID: IndexPage] = [:]
-
-        for (index, page) in raised {
-            let known = previous?.widths[index.recordID.recordName] ?? 1
-            guard let count = page.shards[String(week)], count > known else {
-                continue
-            }
-            pages[index.recordID] = page
-        }
-        if !pages.isEmpty {
-            update(pages: pages, week: week, previous: previous)
-        }
+        let pages = Dictionary(uniqueKeysWithValues: raised.map { ($0.key.recordID, $0.value) })
+        update(pages: pages, week: week, previous: load(week: week), merging: true)
     }
 }

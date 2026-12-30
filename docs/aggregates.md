@@ -60,6 +60,9 @@ Parameters:
 - **`at`** — a `.timestamp` field that dates the record. Without it, a record lands in the hour of
   the write. Set `at` when you read [series](#series).
 - **`shards`** — `2...64`. Use it only when many devices write the same group at the same time.
+  After repeated write conflicts, ScoutDB can increase the shard count for just that group and week.
+  Upgrade all readers to support group-specific shards before deploying writers with this feature.
+  Older readers can silently omit contributions from additional shards.
 - **`parts`** — `2...64`. Use it for thousands of distinct groups, such as device IDs.
   You can increase it later with `update()` without losing access to earlier results.
 
