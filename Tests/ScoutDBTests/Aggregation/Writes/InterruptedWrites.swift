@@ -28,6 +28,19 @@ final class InterruptedWrites: CloudDatabase, @unchecked Sendable {
     }
 
     func saveIfUnchanged(_ records: [CKRecord]) async throws -> [(CKRecord.ID, Result<CKRecord, any Error>)] {
+        if failure == "finish" || failure == "revision" {
+            if !interrupted, let first = records.first, first.recordID.recordName == "three" {
+                let live = try #require(try await backing.fetchRecord(id: first.recordID))
+                let pending = try #require(try live.pendingWrite)
+                if failure == "finish" {
+                    live[PendingWrite.field] = pending.payload
+                }
+                try await backing.saveRevisions([live])
+                lock.withLock { didInterrupt = true }
+            }
+            return try await backing.saveIfUnchanged(records)
+        }
+
         if records.last?[Envelope.entity] as? String == "__receipt", records.count == 2 {
             if failure == "lostReceipt" {
                 lock.withLock { didInterrupt = true }

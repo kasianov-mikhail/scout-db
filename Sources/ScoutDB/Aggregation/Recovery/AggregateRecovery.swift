@@ -89,12 +89,34 @@ struct AggregateRecovery {
         }
 
         let receipts = try records.map(VectorReceipt.init(record:))
-        let sources = Set(receipts.flatMap { $0.names })
-        let live = try await fetch(sources)
+
+        for attempt in 0..<maxSaveRetry {
+            // A concurrent finish or partial acknowledgment can change any source in the batch.
+            // Recompute outstanding changes and receipt ownership from fresh revisions on conflict.
+            let (changes, active) = try await acknowledgments(byReceipt, receipts: receipts)
+            do {
+                try await database.saveRevisions(changes)
+            } catch {
+                guard RecordConflictError(error: error) != nil, attempt + 1 < maxSaveRetry else {
+                    throw error
+                }
+                continue
+            }
+
+            let finished = receipts.filter { !active.contains($0.token) }
+            for chunk in finished.chunked(size: maxBatchSize) {
+                try await remove(chunk.map(\.id))
+            }
+            return
+        }
+    }
+
+    private func acknowledgments(_ byReceipt: [CKRecord.ID?: [CKRecord]], receipts: [VectorReceipt]) async throws -> (changes: [CKRecord], active: Set<String>) {
+        let sources = try await fetch(Set(receipts.flatMap { $0.names }))
         var changes: [CKRecord] = []
         var active: Set<String> = []
 
-        for record in live {
+        for record in sources {
             guard var pending = try record.pendingWrite else {
                 continue
             }
@@ -117,12 +139,7 @@ struct AggregateRecovery {
             }
         }
 
-        try await database.saveRevisions(changes)
-
-        let finished = receipts.filter { !active.contains($0.token) }
-        for chunk in finished.chunked(size: maxBatchSize) {
-            try await remove(chunk.map(\.id))
-        }
+        return (changes, active)
     }
 
     private func fetch(_ names: Set<String>) async throws -> [CKRecord] {

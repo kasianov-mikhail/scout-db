@@ -104,6 +104,28 @@ struct AggregateRecoveryTests {
         try verifyCleanup()
     }
 
+    @Test("Acknowledging a shared vector survives a concurrent source revision", arguments: ["finish", "revision"])
+    func acknowledgmentConflict(failure: String) async throws {
+        try await prepare()
+        let lost = InterruptedWrites(backing: backing, failure: "lost")
+        let first = payment("three", "b")
+        await #expect(throws: CKError.self) {
+            try await store(lost).write([first], entity: "payment")
+        }
+        try #require(lost.interrupted)
+
+        let database = InterruptedWrites(backing: backing, failure: failure)
+        let second = payment("four", "b")
+        try await store(database).write([second], entity: "payment")
+        #expect(database.interrupted)
+        #expect(try await totals() == ["a": 1, "b": 3])
+        try verifyCleanup()
+
+        try await store(backing).write([first, second], entity: "payment")
+        #expect(try await totals() == ["a": 1, "b": 3])
+        try verifyCleanup()
+    }
+
     @Test("A full batch survives a lost reply and preserves the legacy sum")
     func fullBatch() async throws {
         try await prepare()
