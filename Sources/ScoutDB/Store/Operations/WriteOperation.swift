@@ -32,40 +32,81 @@ struct WriteOperation: Sendable {
         }
         .upserts
 
-        let replaced = try await previous(records: records, stored: stored)
-
         let encoder = EntityEncoder(definition: definition)
-        let encoded = try records.map(encoder.encode)
-
-        // Reserve index entries first. Otherwise a failed split leaves the UUID stored
-        // and a retry computes no aggregate delta for that record.
-        try await aggregator.rebalance(old: replaced, new: records) {
-            for chunk in encoded.chunked(size: maxBatchSize) {
+        if definition.aggregates.isEmpty {
+            let raw = try records.map { try encoder.encode(entityRecord: $0) }
+            for chunk in raw.chunked(size: maxBatchSize) {
                 try await database.modifyRecords(saving: chunk, deleting: [])
             }
+        } else {
+            for chunk in records.chunked(size: maxBatchSize) {
+                try await saveAggregates(chunk, assigned: stored, encoder: encoder)
+            }
         }
-
         return records.map(\.uuid)
     }
 
-    private func previous(records: [EntityRecord], stored: Set<String>) async throws -> [EntityRecord] {
-        guard !definition.aggregates.isEmpty else {
-            return []
+    private func saveAggregates(_ records: [EntityRecord], assigned: Set<String>, encoder: EntityEncoder) async throws {
+        let ids = records.map(\.uuid).filter(assigned.contains).map(CKRecord.ID.init(recordName:))
+        let token = VectorReceipt.makeToken()
+        let now = Date()
+        let loaded = try await aggregator.prefetch(entity: definition.entity, records: records, ids: ids, now: now)
+        var previous = try checked(ids.compactMap { loaded.records[$0] })
+
+        if try previous.contains(where: { try $0.pendingWrite != nil }) {
+            try await aggregator.resume(previous)
+            previous = try await checked(database.fetchRecords(ids: ids, batchSize: 100))
         }
 
-        let ids = records.map(\.uuid).filter(stored.contains).map(CKRecord.ID.init(recordName:))
-
+        let byName = Dictionary(uniqueKeysWithValues: previous.map { ($0.recordID.recordName, $0) })
         let decoder = EntityDecoder(definition: definition)
-        let live = try await database.fetchRecords(ids: ids, batchSize: 100)
-            .filter { $0[Envelope.entity] as? String == definition.entity }
-            .map(decoder.decode)
+        let layout = aggregator.layout(entity: definition.entity, heads: loaded.records)
+        var names: Set<String> = []
+        var touched: Set<VectorSlot> = []
+        var sources: [CKRecord] = []
 
-        let liveByUUID = Dictionary(
-            live.map { ($0.uuid, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
+        for record in records {
+            let existing = byName[record.uuid]
+            if let existing, try existing.pendingWrite != nil {
+                throw RecordConflictError(serverRecord: existing)
+            }
 
-        return Array(liveByUUID.values)
+            let old = try existing.map { try decoder.decode(record: $0) }
+            let changes = layout.deltas(old: old.map { [$0] } ?? [], new: [record], now: now)
+            let source = try encoder.encode(entityRecord: record, replacing: existing)
+
+            if !changes.isEmpty {
+                try PendingWrite(record: source, deltas: changes, token: token).store(in: source)
+                touched.formUnion(changes.keys)
+                names.insert(record.uuid)
+            }
+            sources.append(source)
+        }
+
+        if touched.isEmpty {
+            try await database.saveRevisions(sources)
+            return
+        }
+
+        let receipt = VectorReceipt(token: token, names: names, fallback: false)
+        let recovery = AggregateRecovery(database: database, receipt: receipt)
+        let vectors = try await aggregator.reserve(slots: touched, prefetched: loaded, recovery: recovery)
+        let saved = try await recovery.publish(sources)
+
+        let outcome = try await aggregator.save(vectors) { records, attempt in
+            try await recovery.prepare(records, sources: attempt == 0 ? saved : nil)
+        }
+
+        try await aggregator.check(outcome, slots: touched, layout: layout)
+        try await recovery.finish(saved)
+        await aggregator.slots.completed(receipt.id)
+    }
+
+    private func checked(_ records: [CKRecord]) throws -> [CKRecord] {
+        guard records.allSatisfy({ $0[Envelope.entity] as? String == definition.entity }) else {
+            throw CKError(.invalidArguments)
+        }
+        return records
     }
 }
 

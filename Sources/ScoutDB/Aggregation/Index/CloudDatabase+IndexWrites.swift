@@ -11,15 +11,22 @@ import Foundation
 private let maxIndexRetry = 3
 
 extension CloudDatabase {
-    func write(wanted: [VectorIndex: IndexPage]) async throws {
+    func write(wanted: [VectorIndex: IndexPage], prefetched: [CKRecord]? = nil) async throws {
         var level = wanted
+        var initial = prefetched
         while !level.isEmpty {
-            level = try await writeLevel(level)
+            level = try await writeLevel(level, prefetched: initial)
+            initial = nil
         }
     }
 
-    private func writeLevel(_ wanted: [VectorIndex: IndexPage]) async throws -> [VectorIndex: IndexPage] {
-        let fetched = try await fetchRecords(ids: wanted.keys.map(\.recordID), batchSize: maxBatchSize)
+    private func writeLevel(_ wanted: [VectorIndex: IndexPage], prefetched: [CKRecord]?) async throws -> [VectorIndex: IndexPage] {
+        let fetched: [CKRecord]
+        if let prefetched {
+            fetched = prefetched
+        } else {
+            fetched = try await fetchRecords(ids: wanted.keys.map(\.recordID), batchSize: maxBatchSize)
+        }
         var stored = Dictionary(uniqueKeysWithValues: fetched.map { ($0.recordID, $0) })
 
         var pending = wanted

@@ -29,6 +29,9 @@ let uuids = try await store.write(
   anything is sent. Unknown fields, type mismatches and missing required fields throw.
 - **Aggregates.** If the entity has aggregates, the write also updates them. See
   [Aggregates](aggregates.md#what-aggregates-cost).
+- **Retries.** Assign a stable uuid before sending a record. If a write fails, retry with the same
+  uuid and values, even after restarting. Aggregates may be incomplete until the retry succeeds.
+  Retrying with `uuid: nil` creates another record. Update all clients sharing the database together.
 
 A uuid must be unique across the whole database, not only within its entity. Use ASCII letters,
 digits, `-`, `_` and `.`, and do not start it with `_`.

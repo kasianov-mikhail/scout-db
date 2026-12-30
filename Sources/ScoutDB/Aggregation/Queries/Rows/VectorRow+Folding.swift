@@ -28,9 +28,11 @@ extension SeriesPoint {
 }
 
 extension CKRecord {
+    private static let hourKeys = Set(VectorSlot.cellKeys)
+
     fileprivate var cells: [Double] {
         allKeys().compactMap { key in
-            key.hasPrefix("c_") ? self[key] as? Double : nil
+            Self.hourKeys.contains(key) ? self[key] as? Double : nil
         }
     }
 }

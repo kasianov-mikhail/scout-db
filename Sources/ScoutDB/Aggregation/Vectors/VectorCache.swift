@@ -10,6 +10,7 @@ import Foundation
 
 actor VectorCache {
     private var entries: [CKRecord.ID: Entry] = [:]
+    private var completed: [CKRecord.ID] = []
     private var clock: Int64 = 0
     private let limit: Int
 
@@ -23,6 +24,17 @@ actor VectorCache {
         }
         entries[id] = Entry(record: entry.record, usage: tick())
         return entry.record.duplicate()
+    }
+
+    func completed(_ id: CKRecord.ID) {
+        completed.append(id)
+        if completed.count > limit {
+            completed.removeFirst()
+        }
+    }
+
+    func unresolved(_ ids: Set<CKRecord.ID>) -> Set<CKRecord.ID> {
+        ids.subtracting(completed)
     }
 
     func forget(id: CKRecord.ID) {
