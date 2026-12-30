@@ -69,6 +69,37 @@ struct ShardPlanTests {
         #expect(raised == [slot.headIndex: IndexPage(weeks: [], groups: [], shards: [key + "|app": 8])])
     }
 
+    @Test("Only groups above the weekly floor and below 64 shards grow after two conflicts")
+    func adaptiveGrowth() {
+        let hot = slot(aggregate: "by_product", group: "app")
+        let name = key + "|app"
+
+        func width(schema: Int?, weekly: Int, group: Int, losses: Int) -> Int? {
+            let plan = shardPlan(shards: schema, grown: [key: weekly, name: group])
+            return ShardLayout([plan]).raised(lost: [hot: losses])[hot.headIndex]?.shards[name]
+        }
+
+        #expect(width(schema: 16, weekly: 4, group: 16, losses: 2) == nil)
+        #expect(width(schema: 16, weekly: 32, group: 32, losses: 2) == nil)
+        #expect(width(schema: 16, weekly: 32, group: 32, losses: 3) == 64)
+        #expect(width(schema: 16, weekly: 16, group: 32, losses: 1) == nil)
+        #expect(width(schema: 16, weekly: 16, group: 32, losses: 2) == 64)
+
+        #expect(width(schema: 16, weekly: 16, group: 64, losses: 2) == nil)
+        #expect(width(schema: 16, weekly: 16, group: 64, losses: 3) == 128)
+        #expect(width(schema: 16, weekly: 16, group: 128, losses: 2) == nil)
+    }
+
+    @Test("An initially unsharded group can accelerate without growing its neighbours")
+    func adaptiveGrowthFromBareWeek() {
+        let hot = slot(aggregate: "by_product", group: "app")
+        let quiet = slot(aggregate: "by_product", group: "rare")
+        let plan = shardPlan(shards: nil, grown: [key + "|app": 2])
+        let raised = ShardLayout([plan]).raised(lost: [hot: 2, quiet: 2])
+
+        #expect(raised[hot.headIndex]?.shards == [key + "|app": 4])
+    }
+
     @Test("Several contended shards double their group only once and leave quiet groups alone")
     func parallelGrowth() {
         let plan = shardPlan(shards: 2, grown: [key: 4, key + "|app|pro": 8])
@@ -129,6 +160,9 @@ struct ShardPlanTests {
 
         #expect(weekly.shards(for: group) == 0..<1)
         #expect(mixed.shards(for: group) == 0..<1)
+
+        let hot = slot(aggregate: "by_product", group: "app")
+        #expect(ShardLayout([mixed]).raised(lost: [hot: 2]).isEmpty)
     }
 
     @Test("A group can grow from an unsharded week without changing its neighbours")
