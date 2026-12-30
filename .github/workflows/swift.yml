@@ -36,12 +36,21 @@ jobs:
       - name: Test
         run: swift test
 
-      - name: Test compatibility with ScoutDB 0.6.0
+      - name: Test compatibility with ScoutDB 0.6.0 and PR 549
         run: |
-          suite=$(mktemp -d .build/compatibility.XXXXXX)
-          mkdir "$suite/Tests"
-          git archive 6d0c8ff6a2c81fd0884d50363b56530c9adac6a5 Sources | tar -x -C "$suite"
-          sed -i '' 's/^import ScoutDB$/import LegacyDB/' "$suite"/Sources/ScoutDBTesting/*.swift
-          cp Tests/Compatibility/Package.swift "$suite/"
-          cp Tests/Compatibility/AggregateCompatibilityTests.swift Tests/ScoutDBTests/Aggregation/Writes/InterruptedWrites.swift "$suite/Tests/"
-          swift test --package-path "$suite"
+          release=6d0c8ff6a2c81fd0884d50363b56530c9adac6a5
+          recovery=8ed2c190052f10e41f5afebdecb0130e7b109e62
+          for revision in "$release" "$recovery"; do
+            echo "Testing against $revision"
+            suite=$(mktemp -d .build/compatibility.XXXXXX)
+            mkdir "$suite/Tests"
+            git cat-file -e "$revision^{commit}" || git fetch --no-tags origin "$revision"
+            git archive "$revision" Sources | tar -x -C "$suite"
+            sed -i '' 's/^import ScoutDB$/import LegacyDB/' "$suite"/Sources/ScoutDBTesting/*.swift
+            cp Tests/Compatibility/Package.swift "$suite/"
+            cp Tests/Compatibility/GroupShardCompatibilityTests.swift "$suite/Tests/"
+            if [ "$revision" = "$release" ]; then
+              cp Tests/Compatibility/AggregateCompatibilityTests.swift Tests/ScoutDBTests/Aggregation/Writes/InterruptedWrites.swift "$suite/Tests/"
+            fi
+            swift test --package-path "$suite"
+          done

@@ -79,4 +79,36 @@ struct ShardPlanTests {
 
         #expect(raised == [unplanned.headIndex: IndexPage(weeks: [], groups: [], shards: [key: 2])])
     }
+
+    @Test("Group widths are scoped to one exact key and leave the writer's weekly plan unchanged")
+    func groupWidths() {
+        let plan = shardPlan(shards: 2, grown: [key: 4, key + "|app": 8, key + "|app|pro": 16, key + "|": 5])
+
+        #expect(plan.shards(for: VectorKey(group: "app", week: week)) == 0..<8)
+        #expect(plan.shards(for: VectorKey(group: "app|pro", week: week)) == 0..<16)
+        #expect(plan.shards(for: VectorKey(group: "", week: week)) == 0..<5)
+        #expect(plan.shards(for: VectorKey(group: "other", week: week)) == 0..<4)
+        #expect(plan.shards(for: VectorKey(group: "app", week: other)) == 0..<2)
+        #expect(plan.count(week: week) == 4)
+    }
+
+    @Test("Invalid widths cannot hide the unsharded record", arguments: [0, -1])
+    func nonpositiveWidths(_ width: Int) {
+        let group = VectorKey(group: "app", week: week)
+        let weekly = shardPlan(shards: nil, grown: [key: width])
+        let mixed = shardPlan(shards: nil, grown: [key: width, key + "|app": width])
+
+        #expect(weekly.shards(for: group) == 0..<1)
+        #expect(mixed.shards(for: group) == 0..<1)
+    }
+
+    @Test("A group can grow from an unsharded week without changing its neighbours")
+    func groupFromBareWeek() {
+        let plan = shardPlan(shards: nil, grown: [key + "|hot": 8, key + "|bad": -1, "invalid|other": 16])
+
+        #expect(plan.shards(for: VectorKey(group: "hot", week: week)) == 0..<8)
+        #expect(plan.shards(for: VectorKey(group: "bad", week: week)) == 0..<1)
+        #expect(plan.shards(for: VectorKey(group: "other", week: week)) == 0..<1)
+        #expect(plan.count(week: week) == nil)
+    }
 }

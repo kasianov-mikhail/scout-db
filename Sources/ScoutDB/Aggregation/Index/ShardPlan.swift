@@ -9,16 +9,19 @@ import Foundation
 
 struct ShardPlan: Equatable {
     let aggregate: AggregateDefinition
-    private var grown: [Int64: Int]
+    private let grown: [Int64: Int]
+    private var groupWidths: [String: Int] = [:]
 
     init(aggregate: AggregateDefinition, head: IndexPage?) {
         var weeks: [Int64: Int] = [:]
         for (key, value) in head?.shards ?? [:] {
-            guard let week = Int64(key) else {
-                continue
+            if let week = Int64(key) {
+                weeks[week] = Swift.max(weeks[week] ?? value, value)
+            } else if key.contains("|") {
+                groupWidths[key] = value
             }
-            weeks[week] = Swift.max(weeks[week] ?? value, value)
         }
+
         self.aggregate = aggregate
         self.grown = weeks
     }
@@ -27,7 +30,13 @@ struct ShardPlan: Equatable {
         [grown[week.millisecondsSince1970], aggregate.shards].compactMap(\.self).max()
     }
 
-    func shards(week: Date) -> [Int?] {
-        count(week: week).map { (0..<$0).map(Optional.init) } ?? [nil]
+    // Older writers can use any shard in the weekly range, even for a narrower group.
+    func shards(for key: VectorKey) -> Range<Int> {
+        let weekly = count(week: key.week) ?? 1
+        guard !groupWidths.isEmpty else {
+            return 0..<max(weekly, 1)
+        }
+        let width = groupWidths["\(key.week.millisecondsSince1970)|\(key.group)"] ?? 1
+        return 0..<max(1, weekly, width)
     }
 }
