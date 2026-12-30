@@ -26,6 +26,14 @@ actor VectorCache {
         return entry.record.duplicate()
     }
 
+    func pages(_ ids: [CKRecord.ID]) -> [CKRecord.ID: IndexPage] {
+        var pages: [CKRecord.ID: IndexPage] = [:]
+        for id in ids {
+            pages[id] = entries[id]?.record.indexPage
+        }
+        return pages
+    }
+
     func completed(_ id: CKRecord.ID) {
         completed.append(id)
         if completed.count > limit {

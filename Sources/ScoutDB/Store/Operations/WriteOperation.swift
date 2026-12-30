@@ -130,12 +130,17 @@ extension [EntityRecord] {
 
 extension EntityStore {
     func write(entity: String) async throws -> WriteOperation {
-        let definition = try await registry.definition(entity: entity)
+        let entry = try await registry.descriptor(entity: entity)
 
         return WriteOperation(
             database: database,
-            definition: definition,
-            aggregator: VectorAggregator(database: database, aggregates: definition.aggregates, slots: slots)
+            definition: entry.definition,
+            aggregator: VectorAggregator(
+                database: database,
+                aggregates: entry.definition.aggregates,
+                slots: slots,
+                hints: entry.hints
+            )
         )
     }
 }
