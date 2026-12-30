@@ -10,7 +10,7 @@ import Foundation
 
 private let baseBackoff = 0.1
 private let maxBackoff = 2.0
-private let maxSaveRetry = 6
+let maxSaveRetry = 6
 
 func conflictBackoff(attempt: Int) -> Duration {
     let window = min(maxBackoff, baseBackoff * pow(2, Double(attempt - 1)))
@@ -19,27 +19,29 @@ func conflictBackoff(attempt: Int) -> Duration {
 
 extension VectorAggregator {
     struct Outcome {
-        let lost: [VectorSlot: Int]
+        let lost: [CKRecord.ID: Int]
         let stranded: CKRecord?
     }
 
-    func save(pending: [CKRecord.ID: PendingVector]) async throws -> Outcome {
-        var pending = pending
-        var lost: [VectorSlot: Int] = [:]
+    func save(_ vectors: [CKRecord], prepare: ([CKRecord], Int) async throws -> [CKRecord]) async throws -> Outcome {
+        var pending = vectors
+        var lost: [CKRecord.ID: Int] = [:]
 
-        for attempt in 0..<maxSaveRetry {
+        for attempt in 0..<maxSaveRetry where !pending.isEmpty {
             if attempt > 0 {
                 try await Task.sleep(for: conflictBackoff(attempt: attempt))
             }
 
-            for entry in pending.values {
-                entry.delta.apply(record: entry.record)
-            }
+            let prepared = try await prepare(pending, attempt)
+            pending = []
 
-            var retry: [CKRecord.ID: PendingVector] = [:]
+            for chunk in prepared.chunked(size: maxBatchSize) {
+                let results = try await database.saveIfUnchanged(chunk)
+                guard results.count == chunk.count, Set(results.map(\.0)) == Set(chunk.map(\.recordID)) else {
+                    throw CKError(.partialFailure)
+                }
 
-            for chunk in Array(pending.values).chunked(size: maxBatchSize) {
-                for (id, result) in try await database.saveIfUnchanged(chunk.map(\.record)) {
+                for (id, result) in results {
                     switch result {
                     case .success(let saved):
                         await slots.keep(record: saved)
@@ -47,27 +49,15 @@ extension VectorAggregator {
                         guard let conflict = RecordConflictError(error: error) else {
                             throw error
                         }
-                        await slots.keep(record: conflict.serverRecord)
 
-                        if let entry = pending[id] {
-                            lost[entry.slot, default: 0] += 1
-                            retry[id] = PendingVector(
-                                record: conflict.serverRecord,
-                                delta: entry.delta,
-                                slot: entry.slot
-                            )
-                        }
+                        await slots.keep(record: conflict.serverRecord)
+                        lost[id, default: 0] += 1
+                        pending.append(conflict.serverRecord)
                     }
                 }
             }
-
-            guard !retry.isEmpty else {
-                pending = [:]
-                break
-            }
-            pending = retry
         }
 
-        return Outcome(lost: lost, stranded: pending.values.first?.record)
+        return Outcome(lost: lost, stranded: pending.first)
     }
 }

@@ -11,14 +11,10 @@ import Foundation
 struct CachedRecords {
     let records: [CKRecord.ID: CKRecord]
     let cold: Set<CKRecord.ID>
-
-    var fetched: [CKRecord] {
-        cold.compactMap { records[$0] }
-    }
 }
 
 extension VectorCache {
-    func records(ids: [CKRecord.ID], database: any CloudDatabase) async throws -> CachedRecords {
+    func records(ids: [CKRecord.ID], database: any CloudDatabase, sources: [CKRecord.ID] = []) async throws -> CachedRecords {
         var records: [CKRecord.ID: CKRecord] = [:]
         var cold: Set<CKRecord.ID> = []
 
@@ -30,10 +26,17 @@ extension VectorCache {
             }
         }
 
-        for record in try await database.fetchRecords(ids: Array(cold), batchSize: maxBatchSize) {
-            records[record.recordID] = record
+        // Keep the existing limit on full source records, including assets.
+        var batches = sources.chunked(size: 100)
+        if let first = batches.first, first.count + cold.count <= maxBatchSize {
+            batches[0] += cold
+        } else {
+            batches += Array(cold).chunked(size: maxBatchSize)
         }
 
+        for record in try await batches.orderedBatches(body: database.fetchRecords(ids:)) {
+            records[record.recordID] = record
+        }
         return CachedRecords(records: records, cold: cold)
     }
 }

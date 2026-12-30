@@ -29,9 +29,24 @@ let uuids = try await store.write(
   anything is sent. Unknown fields, type mismatches and missing required fields throw.
 - **Aggregates.** If the entity has aggregates, the write also updates them. See
   [Aggregates](aggregates.md#what-aggregates-cost).
+- **Retries.** Assign a stable uuid before sending a record. If a write fails, retry with the same
+  uuid and values, even after restarting. Aggregates may be incomplete until the retry succeeds.
+  Retrying with `uuid: nil` creates another record.
 
 A uuid must be unique across the whole database, not only within its entity. Use ASCII letters,
 digits, `-`, `_` and `.`, and do not start it with `_`.
+
+### Rolling upgrades from ScoutDB 0.6.0
+
+You can upgrade clients gradually when they write different uuids, even if those records
+contribute to the same aggregate.
+
+- Retry an interrupted write with a client that supports aggregate recovery. If a 0.6.0 client
+  overwrites the same uuid first, it can erase the pending update and leave the aggregate
+  incomplete. Finish pending writes before downgrading. Upgrading cannot repair earlier gaps.
+- If an entity uses all 16 [payload fields](schema.md#field-limits-and-payload-fields), upgrade
+  its readers before enabling writes from the new version. A 0.6.0 reader can fail to read a
+  record while its aggregate update is pending, even when the last field has no value.
 
 ## Fetching by uuid
 

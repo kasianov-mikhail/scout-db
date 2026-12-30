@@ -12,33 +12,61 @@ struct VectorAggregator {
     let database: any CloudDatabase
     let aggregates: [AggregateDefinition]
     let slots: VectorCache
+    var hints: ShardHints?
 
-    func rebalance(old: [EntityRecord], new: [EntityRecord], commit: () async throws -> Void = {}) async throws {
-        guard !aggregates.isEmpty, let entity = (new.first ?? old.first)?.entity else {
-            try await commit()
-            return
+    func prefetch(entity: String, records: [EntityRecord], ids: [CKRecord.ID], now: Date) async throws -> CachedRecords {
+        let heads = aggregates.map { VectorIndex(entity: entity, aggregate: $0.name).recordID }
+        let cached = await slots.pages(heads)
+        let week = now.weekStart.millisecondsSince1970
+        let saved = cached.count < heads.count ? hints?.load(week: week) : nil
+        var wanted = heads
+
+        // Include likely destinations only when they fit in the same fetch.
+        // Old groups and shards that grew are resolved from the actual layout.
+        let reserved = min(ids.count, 100) + heads.count
+        if reserved < maxBatchSize {
+            let initial = layout(entity: entity) { cached[$0] ?? saved?.page($0) }
+            let candidates = initial.deltas(old: [], new: records, now: now)
+            if reserved + candidates.count <= maxBatchSize {
+                wanted += candidates.keys.map(\.recordID)
+            }
         }
 
-        let ids = aggregates.map { VectorIndex(entity: entity, aggregate: $0.name).recordID }
-        let heads = try await slots.records(ids: ids, database: database)
-        await slots.keep(records: heads.fetched)
+        let result = try await slots.records(ids: wanted, database: database, sources: ids)
+        await slots.keep(records: heads.compactMap { result.records[$0] })
 
-        let layout = ShardLayout(
-            zip(aggregates, ids).map { aggregate, id in
-                ShardPlan(aggregate: aggregate, head: heads.records[id]?.indexPage)
+        if let hints, cached.count < heads.count {
+            var pages: [CKRecord.ID: IndexPage] = [:]
+            for id in heads where result.cold.contains(id) {
+                pages[id] = result.records[id]?.indexPage ?? IndexPage(weeks: [], groups: [])
+            }
+            hints.update(pages: pages, week: week, previous: saved)
+        }
+        return result
+    }
+
+    func layout(entity: String, heads: [CKRecord.ID: CKRecord]) -> ShardLayout {
+        layout(entity: entity) { heads[$0]?.indexPage }
+    }
+
+    private func layout(entity: String, page: (CKRecord.ID) -> IndexPage?) -> ShardLayout {
+        ShardLayout(
+            aggregates.map { aggregate in
+                let id = VectorIndex(entity: entity, aggregate: aggregate.name).recordID
+                return ShardPlan(aggregate: aggregate, head: page(id))
             }
         )
+    }
 
-        let deltas = layout.deltas(old: old, new: new, now: Date())
-        let opened = try await open(deltas: deltas)
-
-        try await database.write(wanted: opened.cold.indexPages)
-        try await commit()
-
-        let outcome = try await save(pending: opened.pending)
-        let raised = layout.raised(lost: outcome.lost)
-
+    func check(_ outcome: Outcome, slots touched: Set<VectorSlot>, layout: ShardLayout) async throws {
+        let lost = touched.reduce(into: [VectorSlot: Int]()) { result, slot in
+            result[slot] = outcome.lost[slot.recordID]
+        }
+        let raised = layout.raised(lost: lost)
         try await database.write(wanted: raised)
+        if !raised.isEmpty {
+            hints?.remember(raised)
+        }
 
         for index in raised.keys {
             await slots.forget(id: index.recordID)

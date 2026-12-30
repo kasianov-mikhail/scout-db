@@ -32,7 +32,7 @@ struct EntityDecoder {
                 values[field.name] = value
 
             case .payload(let slot):
-                values[field.name] = try (record[slot] as? Data).map {
+                values[field.name] = try record.payloadData(slot: slot).map {
                     try jsonDecoder.decode(RecordValue.self, from: $0)
                 }
             }

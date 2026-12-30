@@ -13,6 +13,7 @@ struct SchemaDescriptorEntry {
     static let namespace = "__schema"
 
     let definition: EntityDefinition
+    var hints: ShardHints?
 
     fileprivate enum Slot {
         static let definition = "b_00"
@@ -20,7 +21,7 @@ struct SchemaDescriptorEntry {
 }
 
 extension SchemaDescriptorEntry {
-    init(record: CKRecord) throws {
+    init(record: CKRecord, directory: URL?) throws {
         guard record[Envelope.entity] as? String == Self.namespace else {
             throw SchemaError.malformedRecord(record.recordID.recordName)
         }
@@ -30,6 +31,7 @@ extension SchemaDescriptorEntry {
 
         definition = try JSONDecoder().decode(EntityDefinition.self, from: blob)
         try definition.validate()
+        hints = ShardHints(schema: record, directory: directory)
     }
 
     static func recordID(entity: String) -> CKRecord.ID {

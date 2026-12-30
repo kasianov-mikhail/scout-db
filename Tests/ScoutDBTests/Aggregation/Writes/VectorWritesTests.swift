@@ -227,3 +227,29 @@ struct VectorWritesTests {
         #expect(slots.count == 1)
     }
 }
+
+extension VectorAggregator {
+    func rebalance(old: [EntityRecord], new: [EntityRecord]) async throws {
+        guard let entity = (new.first ?? old.first)?.entity else {
+            return
+        }
+
+        let now = Date()
+        let loaded = try await prefetch(entity: entity, records: [], ids: [], now: now)
+        let layout = layout(entity: entity, heads: loaded.records)
+        let deltas = layout.deltas(old: old, new: new, now: now)
+        let receipt = VectorReceipt(token: VectorReceipt.makeToken(), names: [], fallback: false)
+        let recovery = AggregateRecovery(database: database, receipt: receipt)
+        let vectors = try await reserve(slots: Set(deltas.keys), prefetched: loaded, recovery: recovery)
+
+        let changes = Dictionary(uniqueKeysWithValues: deltas.map { ($0.key.recordID, $0.value) })
+        let outcome = try await save(vectors) { records, _ in
+            for record in records {
+                changes[record.recordID]?.apply(record: record)
+            }
+            return records
+        }
+
+        try await check(outcome, slots: Set(deltas.keys), layout: layout)
+    }
+}

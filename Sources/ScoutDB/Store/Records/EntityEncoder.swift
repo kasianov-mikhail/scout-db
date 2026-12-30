@@ -14,11 +14,15 @@ struct EntityEncoder {
 
     private let jsonEncoder = JSONEncoder()
 
-    func encode(entityRecord: EntityRecord) throws -> CKRecord {
+    func encode(entityRecord: EntityRecord, replacing previous: CKRecord? = nil) throws -> CKRecord {
         let fields = definition.fields(version: entityRecord.schemaVersion)
         let values = entityRecord.values
 
-        let record = CKRecord(recordType: "Entity", recordID: CKRecord.ID(recordName: entityRecord.uuid))
+        let id = CKRecord.ID(recordName: entityRecord.uuid)
+        let record = previous?.duplicate() ?? CKRecord(recordType: "Entity", recordID: id)
+        for key in record.allKeys() {
+            record[key] = nil
+        }
 
         record[Envelope.entity] = entityRecord.entity
         record[Envelope.uuid] = entityRecord.uuid

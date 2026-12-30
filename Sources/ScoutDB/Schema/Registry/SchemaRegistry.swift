@@ -10,15 +10,25 @@ import Foundation
 
 public actor SchemaRegistry {
     private let database: any CloudDatabase
-    private var cache: [String: EntityDefinition] = [:]
-    private var loading: [String: Task<EntityDefinition, any Error>] = [:]
+    private let directory: URL?
+    private var cache: [String: SchemaDescriptorEntry] = [:]
+    private var loading: [String: Task<SchemaDescriptorEntry, any Error>] = [:]
 
     /// Creates a registry backed by any `CloudDatabase` implementation.
     public init(database: any CloudDatabase) {
+        self.init(database: database, directory: database is CKDatabase ? .cachesDirectory : nil)
+    }
+
+    init(database: any CloudDatabase, directory: URL?) {
         self.database = database
+        self.directory = directory
     }
 
     func definition(entity: String) async throws -> EntityDefinition {
+        try await descriptor(entity: entity).definition
+    }
+
+    func descriptor(entity: String) async throws -> SchemaDescriptorEntry {
         if let cached = cache[entity] {
             return cached
         }
@@ -26,12 +36,12 @@ public actor SchemaRegistry {
             return try await inFlight.value
         }
 
-        let task = Task { () throws -> EntityDefinition in
+        let task = Task { () throws -> SchemaDescriptorEntry in
             let id = SchemaDescriptorEntry.recordID(entity: entity)
             guard let record = try await database.fetchRecord(id: id) else {
                 throw SchemaError.unknownEntity(entity)
             }
-            return try SchemaDescriptorEntry(record: record).definition
+            return try SchemaDescriptorEntry(record: record, directory: directory)
         }
 
         loading[entity] = task
@@ -39,9 +49,9 @@ public actor SchemaRegistry {
             loading[entity] = nil
         }
 
-        let definition = try await task.value
-        cache[entity] = definition
-        return definition
+        let entry = try await task.value
+        cache[entity] = entry
+        return entry
     }
 
     /// Loads published schemas into the registry in batches.
@@ -55,17 +65,21 @@ public actor SchemaRegistry {
 
         let ids = missing.map { SchemaDescriptorEntry.recordID(entity: $0) }
         let records = try await database.fetchRecords(ids: ids, batchSize: maxBatchSize)
-        let definitions = try records.map { record in
-            let definition = try SchemaDescriptorEntry(record: record).definition
-            guard missing.contains(definition.entity), SchemaDescriptorEntry.recordID(entity: definition.entity) == record.recordID else {
+        let entries = try records.map { record in
+            let entry = try SchemaDescriptorEntry(record: record, directory: directory)
+            let entity = entry.definition.entity
+            guard missing.contains(entity), SchemaDescriptorEntry.recordID(entity: entity) == record.recordID else {
                 throw SchemaError.malformedRecord(record.recordID.recordName)
             }
-            return definition
+            return entry
         }
 
         // A concurrent read or publication may have populated the cache while we waited.
-        for definition in definitions where cache[definition.entity] == nil && loading[definition.entity] == nil {
-            cache[definition.entity] = definition
+        for entry in entries {
+            let entity = entry.definition.entity
+            if cache[entity] == nil && loading[entity] == nil {
+                cache[entity] = entry
+            }
         }
     }
 
@@ -96,6 +110,6 @@ public actor SchemaRegistry {
         try definition.validate()
         let record = try SchemaDescriptorEntry(definition: definition).record
         try await database.modifyRecords(saving: [record], deleting: [])
-        cache[definition.entity] = definition
+        cache[definition.entity] = SchemaDescriptorEntry(definition: definition)
     }
 }
