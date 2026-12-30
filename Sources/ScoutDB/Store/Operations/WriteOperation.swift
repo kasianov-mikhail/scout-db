@@ -37,11 +37,13 @@ struct WriteOperation: Sendable {
         let encoder = EntityEncoder(definition: definition)
         let encoded = try records.map(encoder.encode)
 
-        for chunk in encoded.chunked(size: maxBatchSize) {
-            try await database.modifyRecords(saving: chunk, deleting: [])
+        // Reserve index entries first. Otherwise a failed split leaves the UUID stored
+        // and a retry computes no aggregate delta for that record.
+        try await aggregator.rebalance(old: replaced, new: records) {
+            for chunk in encoded.chunked(size: maxBatchSize) {
+                try await database.modifyRecords(saving: chunk, deleting: [])
+            }
         }
-
-        try await aggregator.rebalance(old: replaced, new: records)
 
         return records.map(\.uuid)
     }

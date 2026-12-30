@@ -193,3 +193,17 @@ Declare the aggregates your screens read, and mark the other fields `.ungrouped`
 An aggregate can group by a field with many values, such as a device id. Give it `parts`, because
 one index record cannot hold tens of thousands of groups for a week. A read fetches one record per
 group and week, so its cost grows with the number of groups in the range.
+
+## Automatic growth of weekly indexes
+
+Each weekly part splits automatically and independently when adding keys would take its JSON
+above 750,000 bytes or after three consecutive save conflicts. The original page retains its keys.
+New keys follow a stable hash into two child pages, which can split again. A single key must fit
+on a page. Each week starts with the declared number of parts.
+
+An unfiltered read fetches one level at a time, batching pages across weeks and parts. Queries
+that specify group keys still go directly to the vectors. A split changes neither the vector IDs
+nor the number of shards that hold aggregate values.
+
+Older clients cannot read or update split pages. Upgrade all readers and writers sharing a database
+before using this version.

@@ -28,7 +28,7 @@ struct VectorIndexReader {
     }
 
     func keys(weeks: [Date]) async throws -> [VectorKey] {
-        var named: [CKRecord.ID: Date] = [:]
+        var named: [CKRecord.ID: VectorIndex] = [:]
 
         for week in weeks {
             for part in 0..<aggregate.partCount {
@@ -38,18 +38,32 @@ struct VectorIndexReader {
                     week: week,
                     part: part
                 )
-                named[index.recordID] = week
+                named[index.recordID] = index
             }
         }
 
-        let pages = try await database.fetchRecords(ids: Array(named.keys), batchSize: maxBatchSize)
+        var keys: [VectorKey] = []
+        while !named.isEmpty {
+            let pages = try await database.fetchRecords(ids: Array(named.keys), batchSize: maxBatchSize)
+            var next: [CKRecord.ID: VectorIndex] = [:]
 
-        return try pages.flatMap { record -> [VectorKey] in
-            guard let week = named[record.recordID] else {
-                return []
+            for record in pages {
+                guard let index = named[record.recordID], let week = index.week else {
+                    continue
+                }
+
+                let page = try record.indexPage(id: record.recordID)
+                keys.append(contentsOf: page.groups.keys(week: week))
+
+                if page.sealed {
+                    for child in index.children {
+                        next[child.recordID] = child
+                    }
+                }
             }
-            return try record.indexPage(id: record.recordID).groups.keys(week: week)
+            named = next
         }
+        return keys
     }
 }
 

@@ -10,7 +10,7 @@ import Foundation
 import ScoutDBTesting
 import Testing
 
-@testable import ScoutDB
+@_spi(AggregateSeeding) @testable import ScoutDB
 
 @Suite("The index that names the vectors")
 struct VectorIndexTests {
@@ -275,10 +275,12 @@ private final class RacingIndexWrites: CloudDatabase, @unchecked Sendable {
     private let lock = NSLock()
     private var rival: [VectorIndex: IndexPage]?
     private var fetchCount = 0
+    private var failing: Set<CKRecord.ID>
 
-    init(backing: InMemoryDatabase, rival: [VectorIndex: IndexPage]) {
+    init(backing: InMemoryDatabase, rival: [VectorIndex: IndexPage]? = nil, failing: Set<CKRecord.ID> = []) {
         self.backing = backing
         self.rival = rival
+        self.failing = failing
     }
 
     var fetches: Int {
@@ -300,6 +302,12 @@ private final class RacingIndexWrites: CloudDatabase, @unchecked Sendable {
     }
 
     func saveIfUnchanged(_ records: [CKRecord]) async throws -> [(CKRecord.ID, Result<CKRecord, any Error>)] {
+        let fail = lock.withLock {
+            records.contains { failing.remove($0.recordID) != nil }
+        }
+        if fail {
+            throw CKError(.networkFailure)
+        }
         if let rival = lock.withLock({ self.rival.take() }) {
             try await backing.write(wanted: rival)
         }
@@ -313,5 +321,148 @@ private final class RacingIndexWrites: CloudDatabase, @unchecked Sendable {
     func fetchRecords(ids: [CKRecord.ID]) async throws -> [CKRecord] {
         lock.withLock { fetchCount += 1 }
         return try await backing.fetchRecords(ids: ids)
+    }
+}
+
+extension VectorIndexTests {
+    private var root: VectorIndex {
+        VectorIndex(entity: "payment", aggregate: counting.name, week: noon.weekStart, part: 0)
+    }
+
+    private var reader: VectorIndexReader {
+        VectorIndexReader(database: database, entity: "payment", aggregate: counting)
+    }
+
+    private func createPayment(in store: EntityStore) async throws {
+        try await store.schema("payment")
+            .field("product", .string, .ungrouped)
+            .field("date", .timestamp, .ungrouped)
+            .count(by: "product", at: "date")
+            .create()
+    }
+
+    private func fillPage() async throws -> String {
+        let overhead = try JSONEncoder().encode(IndexPage(weeks: [], groups: [""])).count
+        let group = String(repeating: "x", count: 750_000 - overhead)
+        try await database.write(wanted: [root: IndexPage(weeks: [], groups: [group])])
+        let record = try #require(database.records.first { $0.recordID == root.recordID })
+        #expect((record[IndexPage.key] as? Data)?.count == 750_000)
+        #expect(record.indexPage?.sealed == false)
+        return group
+    }
+
+    @Test("Regular writes and aggregate seeding automatically split full weekly pages", arguments: [false, true])
+    func automaticGrowth(seeding: Bool) async throws {
+        let original = try await fillPage()
+        let store = EntityStore(database: database, registry: SchemaRegistry(database: database))
+        try await createPayment(in: store)
+
+        try await store.seedAggregate(
+            entity: "payment",
+            aggregate: counting.name,
+            week: noon.weekStart,
+            shardCount: 1,
+            vectors: [(original, 0, [noon.hourOfWeek: 7.0])]
+        )
+
+        if seeding {
+            try await store.seedAggregate(
+                entity: "payment",
+                aggregate: counting.name,
+                week: noon.weekStart,
+                shardCount: 1,
+                vectors: [("extra", 0, [noon.hourOfWeek: 1.0])]
+            )
+        } else {
+            let entry = EntityWrite(values: ["product": .string("extra"), "date": .date(noon)], uuid: "p-1")
+            try await store.write([entry], entity: "payment")
+        }
+
+        let page = page(week: noon.weekStart, part: 0)
+        #expect(page.sealed)
+        #expect(page.groups == [original])
+        let totals = try await store.query("payment").totals(metric: .sum, group: "product")
+        #expect(totals.count == 2)
+        #expect(totals.first { $0.group == original }?.value == 7)
+        #expect(totals.first { $0.group == "extra" }?.value == 1)
+    }
+
+    @Test("Concurrent splits preserve the old page and route both writers through the winning branch")
+    func concurrentSplit() async throws {
+        let original = try await fillPage()
+        let rival = RacingIndexWrites(backing: database, rival: [root: IndexPage(weeks: [], groups: ["rival"])])
+        let additions = [root: IndexPage(weeks: [], groups: [original, "new"])]
+        try await rival.write(wanted: additions)
+        try await database.write(wanted: additions)
+
+        let page = page(week: noon.weekStart, part: 0)
+        #expect(page.sealed)
+        #expect(page.groups.contains(original))
+        let keys = try await reader.keys(weeks: [noon.weekStart])
+        #expect(keys.count == 3)
+        #expect(Set(keys.map(\.group)) == [original, "rival", "new"])
+    }
+
+    @Test("A batch can span several levels without exceeding the page limit")
+    func multipleLevels() async throws {
+        let groups = (0..<18).map { String($0) + String(repeating: "y", count: 100_000) }
+        let additions = [root: IndexPage(weeks: [], groups: groups)]
+        try await database.write(wanted: additions)
+        database.resetRequests()
+        try await database.write(wanted: additions)
+        #expect(database.requests[.conditionalSave] == 0)
+
+        let keys = try await reader.keys(weeks: [noon.weekStart])
+        #expect(keys.count == groups.count)
+        #expect(Set(keys.map(\.group)) == Set(groups))
+        #expect(database.records.compactMap(\.indexPage).filter(\.sealed).count >= 2)
+        for record in database.records {
+            let payload = try #require(record[IndexPage.key] as? Data)
+            #expect(payload.count <= 750_000)
+        }
+    }
+
+    @Test("A single oversized group fails without publishing a branch")
+    func oversizedKey() async throws {
+        let page = IndexPage(weeks: [], groups: [String(repeating: "é", count: 380_000)])
+        await #expect(throws: VectorIndexError.oversizedGroup) {
+            try await database.write(wanted: [root: page])
+        }
+        #expect(database.records.isEmpty)
+    }
+
+    @Test("Three conflicts split the affected weekly page only")
+    func contention() async throws {
+        try await database.write(wanted: [root: IndexPage(weeks: [], groups: ["old"])])
+        let record = try #require(database.records.first)
+        database.writeErrors = (0..<3).map { _ in RecordConflictError(serverRecord: record.duplicate()) }
+        try await database.write(wanted: [root: IndexPage(weeks: [], groups: ["new"])])
+
+        #expect(page(week: noon.weekStart, part: 0).sealed)
+        let keys = try await reader.keys(weeks: [noon.weekStart])
+        #expect(keys.map(\.group).sorted() == ["new", "old"])
+    }
+
+    @Test("A failed child save can be retried after restart with the same UUID")
+    func retryChildAfterRestart() async throws {
+        let transport = RacingIndexWrites(backing: database, failing: Set(root.children.map(\.recordID)))
+        let registry = SchemaRegistry(database: transport)
+        let store = EntityStore(database: transport, registry: registry)
+        try await createPayment(in: store)
+
+        _ = try await fillPage()
+        let batch = [EntityWrite(values: ["product": .string("new"), "date": .date(noon)], uuid: "same")]
+        await #expect(throws: CKError.self) {
+            try await store.write(batch, entity: "payment")
+        }
+        #expect(page(week: noon.weekStart, part: 0).sealed)
+        #expect(try await store.fetch(entity: "payment", uuids: ["same"]).isEmpty)
+
+        let restarted = EntityStore(database: database, registry: SchemaRegistry(database: database))
+        try await restarted.write(batch, entity: "payment")
+        try await restarted.write(batch, entity: "payment")
+        let totals = try await restarted.query("payment").totals(metric: .sum, group: "product")
+        #expect(totals.map(\.group) == ["new"])
+        #expect(totals.map(\.value) == [1])
     }
 }
