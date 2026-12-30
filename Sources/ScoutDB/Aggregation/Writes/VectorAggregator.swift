@@ -13,8 +13,9 @@ struct VectorAggregator {
     let aggregates: [AggregateDefinition]
     let slots: VectorCache
 
-    func rebalance(old: [EntityRecord], new: [EntityRecord]) async throws {
+    func rebalance(old: [EntityRecord], new: [EntityRecord], commit: () async throws -> Void = {}) async throws {
         guard !aggregates.isEmpty, let entity = (new.first ?? old.first)?.entity else {
+            try await commit()
             return
         }
 
@@ -32,6 +33,7 @@ struct VectorAggregator {
         let opened = try await open(deltas: deltas)
 
         try await database.write(wanted: opened.cold.indexPages)
+        try await commit()
 
         let outcome = try await save(pending: opened.pending)
         let raised = layout.raised(lost: outcome.lost)

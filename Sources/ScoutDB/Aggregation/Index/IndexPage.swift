@@ -14,10 +14,12 @@ struct IndexPage: Codable, Equatable {
     let weeks: [Int64]
     let groups: [String]
     let shards: [String: Int]
+    let sealed: Bool
 
     enum CodingKeys: String, CodingKey {
         case weeks
         case groups
+        case sealed
         case shards
     }
 
@@ -27,17 +29,20 @@ struct IndexPage: Codable, Equatable {
         }
     }
 
-    init(weeks: [Int64], groups: [String], shards: [String: Int] = [:]) {
+    init(weeks: [Int64], groups: [String], shards: [String: Int] = [:], sealed: Bool = false) {
         self.weeks = weeks
         self.groups = groups
         self.shards = shards
+        self.sealed = sealed
     }
 
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
 
         weeks = try container.decode([Int64].self, forKey: .weeks)
-        groups = try container.decode([String].self, forKey: .groups)
+        // Older readers require groups. Reject incomplete reads once this page has children.
+        sealed = container.contains(.sealed)
+        groups = try container.decode([String].self, forKey: sealed ? .sealed : .groups)
         shards = try container.decodeIfPresent([String: Int].self, forKey: .shards) ?? [:]
     }
 
@@ -45,7 +50,7 @@ struct IndexPage: Codable, Equatable {
         var container = encoder.container(keyedBy: CodingKeys.self)
 
         try container.encode(weeks, forKey: .weeks)
-        try container.encode(groups, forKey: .groups)
+        try container.encode(groups, forKey: sealed ? .sealed : .groups)
 
         if !shards.isEmpty {
             try container.encode(shards, forKey: .shards)

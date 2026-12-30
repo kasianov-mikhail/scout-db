@@ -12,21 +12,45 @@ private let maxIndexRetry = 3
 
 extension CloudDatabase {
     func write(wanted: [VectorIndex: IndexPage]) async throws {
-        let fetched = try await fetchRecords(
-            ids: wanted.keys.map(\.recordID),
-            batchSize: maxBatchSize
-        )
+        var level = wanted
+        while !level.isEmpty {
+            level = try await writeLevel(level)
+        }
+    }
 
+    private func writeLevel(_ wanted: [VectorIndex: IndexPage]) async throws -> [VectorIndex: IndexPage] {
+        let fetched = try await fetchRecords(ids: wanted.keys.map(\.recordID), batchSize: maxBatchSize)
         var stored = Dictionary(uniqueKeysWithValues: fetched.map { ($0.recordID, $0) })
+
         var pending = wanted
+        var next: [VectorIndex: IndexPage] = [:]
 
-        for _ in 0..<maxIndexRetry where !pending.isEmpty {
-            let indexes = Dictionary(uniqueKeysWithValues: pending.keys.map { ($0.recordID, $0) })
-            let changes = try pending.compactMap { index, additions in
-                try index.record(adding: additions, stored: stored[index.recordID])
+        for attempt in 0...maxIndexRetry where !pending.isEmpty {
+            var changes: [CKRecord] = []
+            var indexes: [CKRecord.ID: VectorIndex] = [:]
+
+            for (index, additions) in pending {
+                let id = index.recordID
+                let page = try stored[id]?.indexPage(id: id) ?? IndexPage(weeks: [], groups: [])
+
+                let update = try page.adding(
+                    additions,
+                    at: index,
+                    creating: stored[id] == nil,
+                    contended: attempt == maxIndexRetry
+                )
+
+                if let data = update.data {
+                    let record = stored[id] ?? CKRecord(index: index)
+                    record[IndexPage.key] = data
+                    changes.append(record)
+                    indexes[id] = index
+                }
+
+                next.merge(update.children) { _, latest in latest }
             }
-            var retry: [VectorIndex: IndexPage] = [:]
 
+            var retry: [VectorIndex: IndexPage] = [:]
             for chunk in changes.chunked(size: maxBatchSize) {
                 for (id, result) in try await saveIfUnchanged(chunk) {
                     guard case .failure(let error) = result else {
@@ -35,31 +59,21 @@ extension CloudDatabase {
                     guard let conflict = RecordConflictError(error: error), let index = indexes[id] else {
                         throw error
                     }
+
                     stored[id] = conflict.serverRecord
                     retry[index] = pending[index]
+                    for child in index.children {
+                        next[child] = nil
+                    }
                 }
             }
-
             pending = retry
         }
 
         guard pending.isEmpty else {
             throw VectorIndexError.contended
         }
-    }
-}
-
-extension VectorIndex {
-    fileprivate func record(adding additions: IndexPage, stored: CKRecord?) throws -> CKRecord? {
-        let record = stored ?? CKRecord(index: self)
-        let page = try stored?.indexPage(id: recordID) ?? IndexPage(weeks: [], groups: [])
-        let merged = page.merging(other: additions)
-
-        guard stored == nil || merged != page else {
-            return nil
-        }
-        record.indexPage = merged
-        return record
+        return next
     }
 }
 
@@ -72,16 +86,8 @@ extension CKRecord {
     }
 }
 
-extension IndexPage {
-    fileprivate func merging(other: Self) -> Self {
-        Self(
-            weeks: Set(weeks).union(other.weeks).sorted(),
-            groups: Set(groups).union(other.groups).sorted(),
-            shards: shards.merging(other.shards, uniquingKeysWith: Swift.max)
-        )
-    }
-}
-
 enum VectorIndexError: Error {
     case contended
+    case oversizedGroup
+    case exhausted
 }
