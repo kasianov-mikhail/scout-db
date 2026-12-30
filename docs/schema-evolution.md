@@ -1,8 +1,6 @@
 # Schema evolution
 
-A schema in ScoutDB only moves forward. Each `update()` publishes the next version of the entity.
-Records keep the version they were written under and stay readable through it, so publishing never
-rewrites or re-imports data.
+Each `update()` publishes a new version. Existing records stay readable with their original field names and types.
 
 ## Publishing a new version
 
@@ -22,12 +20,10 @@ What happens to each field:
 
 | Change | Result |
 |-|-|
-| Same name and type | The field keeps its slot. Its records stay visible to filters and sorts. |
-| Same name, new type | The field moves to a fresh slot. The old slot is closed at this version. |
-| Field left out | The field is closed at this version. Older records still decode it. |
-| New name | The field takes the next free slot of its type. |
-| Closed field declared again with its old type | The field reopens its last slot instead of taking a fresh one. |
-| `.payload` added or removed | The field moves between a typed slot and a payload slot, like a retype. |
+| Same name, type and `.payload` setting | Filters and sorts still include older records. |
+| Change the type or add or remove `.payload` | Filters and sorts on the new definition exclude values written under the old one. |
+| Remove a field | Older records still return its value. |
+| Add a field | Older records have no value for it. |
 
 A kept field may widen its `.min` and `.max` or drop them. Narrowing them throws, because records
 outside the narrower range already exist.
@@ -39,33 +35,21 @@ older versions decode the field under the name it had in their version.
 
 ### What `update()` returns
 
-`update()` returns the names of new fields that no aggregate counts. A new version never builds
-aggregates on its own, because a new aggregate would count only the records written after it. For
-each returned name, choose one:
+`update()` returns the names of new fields without a count aggregate. It does not add counts automatically.
+For each returned field, choose one of these options.
 
-- declare `count(by:)` for it in a further version, to count records from then on;
-- mark it `.ungrouped`, to say it should stay uncounted;
-- ignore it, and read the records when you need numbers for it.
+- Declare `count(by:)` in a later version.
+- Mark it `.ungrouped` to exclude it from automatic counts.
+- Read the records yourself when you need a count.
 
 Aggregates declared in an update join the existing ones. An aggregate with the same shape as an
 existing one replaces it. An aggregate lapses only when a field it uses is closed.
 
-## What older records can and cannot do
+## Field limits across versions
 
-Decoding always works: a record reads through its own version, whatever came later.
-
-Filters and sorts are narrower. Records written before a field moved to a new slot do not match
-filters or sorts on it. Fields whose slot never moved keep working across all versions.
-
-Aggregates have the same limit. An aggregate counts what lands after it is declared, never what came
-before.
-
-## Slots across versions
-
-A closed slot stays reserved. Retyping a field, or toggling `.payload`, therefore uses a second slot
-from the pool. An entity that is retyped many times can exhaust a pool even though the current
-version has few fields. Reopening a closed field under its old name and type reuses its slot and
-costs nothing.
+Removing a field does not free capacity. Changing its type or toggling `.payload` can count
+toward another [field limit](schema.md#field-limits-and-payload-fields). Restoring a field
+with its original name, type and `.payload` setting does not count twice.
 
 ## Migrations
 

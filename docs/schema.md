@@ -25,7 +25,7 @@ Any string works as an entity name, except names that start with `__`.
 
 Each field type maps to one `RecordValue` case. A write must carry the matching case.
 
-| `FieldType` | `RecordValue` case | Swift type | Slots | Sortable |
+| `FieldType` | `RecordValue` case | Swift type | Limit per entity | Sortable |
 |-|-|-|-|-|
 | `.string` | `.string` | `String` | 30 | yes |
 | `.text` | `.string` | `String` | 16 | yes |
@@ -53,23 +53,14 @@ Notes:
   on an asset field.
 - **`.reference`.** The value is the uuid of another record.
 
-## Slots and payload fields
+## Field limits and payload fields
 
-Each field takes a *slot* from the pool of its type. The "Slots" column above is the size of each
-pool, that is, how many fields of that type one entity can hold. Queries filter and sort on a field
-in a slot.
+The table lists the maximum number of fields of each type per entity. These limits apply
+[across schema versions](schema-evolution.md#field-limits-across-versions).
 
-A field marked `.payload` takes one of **16 payload slots** instead. Use it for values you never
-filter or sort on, such as comments, notes or raw JSON:
-
-- It spends no typed slot.
-- A filter over it runs on the device, after the other filters; see
-  [Queries](queries.md#server-and-client).
-- It cannot be sorted on and cannot carry a page cursor.
-
-A slot stays taken after its field is closed or retyped; see
-[Schema evolution](schema-evolution.md#slots-across-versions). Plan for the pool, not only for the
-current version.
+Use `.payload` for comments, notes or raw JSON. Each entity can have up to 16 payload fields
+in addition to the limits above. [Filtering](queries.md#server-and-client) on these fields can
+increase downloads. You cannot sort or paginate by them.
 
 ## Constraints
 
@@ -83,7 +74,7 @@ Constraints are checked on the device before a write leaves it. A rejected write
 | `.matches(String)` | `.string`, `.text`, `.stringList` | Every value must match this regular expression as a whole. |
 | `.min(Double)` | `.int`, `.double`, `.intList`, `.doubleList` | Inclusive lower bound. |
 | `.max(Double)` | `.int`, `.double`, `.intList`, `.doubleList` | Inclusive upper bound. |
-| `.payload` | any type | Store the field in a payload slot; see above. |
+| `.payload` | any type | Count the field toward the separate limit of 16 payload fields. |
 | `.ungrouped` | any type | Do not build a count aggregate for this field; see [Aggregates](aggregates.md#automatic-counts). |
 
 One field can carry several constraints:
@@ -139,11 +130,11 @@ if try await registry.publishedSchema(for: "purchase") == nil {
 `create()` and `update()` validate the whole definition before they publish it. They throw when:
 
 - the entity name starts with `__`;
-- a pool runs out of slots, or the 16 payload slots run out;
+- a field type exceeds its limit or the entity has more than 16 payload fields;
 - a constraint does not apply to the field type, or a pattern is not a valid regular expression;
 - an update narrows the `.min` or `.max` of a kept field;
 - an aggregate names an unknown field, dates its records by a field that is not a `.timestamp`, or
-  folds a field that is not numeric;
+  uses a nonnumeric field for a numeric calculation;
 - two aggregates have the same shape, or the `shards`, `parts` or histogram bounds are out of range.
 
 The error's `localizedDescription` names the field or aggregate and the rule it broke.

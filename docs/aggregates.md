@@ -1,20 +1,18 @@
 # Aggregates
 
-ScoutDB keeps aggregates up to date on every write, so reading a count, a total or a series does
-not scan the records.
+Use aggregates to read counts, totals, hourly series and percentiles.
 
 ## Groups and hours
 
-An aggregate keeps one number per **group** and **hour**. A group is one value of the grouping
-field, for example one `product_id`. An aggregate without a grouping field has a single group.
+Group results by a field such as `product_id` to get a separate result for each product.
+Omit the grouping field for a single result across all records. Series report results by hour.
 
 A count and a sum over the same grouping are two aggregates.
 
 ## Automatic counts
 
-`create()` adds a count aggregate for every **groupable** field: a `.string`, `.reference`, `.int` or
-`.double` field in a slot. Payload fields, list fields, `.text`, `.timestamp`, `.bytes` and `.asset`
-fields are not groupable.
+`create()` adds a count for each `.string`, `.reference`, `.int` or `.double` field unless you mark it
+`.payload` or `.ungrouped`.
 
 So after this declaration, `count()` filtered by `product_id` or `status` works with no extra code:
 
@@ -62,9 +60,8 @@ Parameters:
 - **`at`** — a `.timestamp` field that dates the record. Without it, a record lands in the hour of
   the write. Set `at` when you read [series](#series).
 - **`shards`** — `2...64`. Use it only when many devices write the same group at the same time.
-- **`parts`** — `2...64`. Spreads the week's list of groups over several index records. Set it when
-  the grouping field has thousands of values, such as a device id. An `update()` may raise it later;
-  the pages written before stay readable.
+- **`parts`** — `2...64`. Use it for thousands of distinct groups, such as device IDs.
+  You can increase it later with `update()` without losing access to earlier results.
 
 `min` and `max` are running extremes. Deleting or rewriting the record that set the extreme does not
 lower it: the aggregate answers with what the group once reached.
@@ -94,11 +91,10 @@ record without the field would pull the mean down.
 
 ### Which filters an aggregate can serve
 
-An aggregate read never falls back to reading records. If no declared aggregate covers the query, the
-call throws and the error names the aggregate to declare. The filters an aggregate can serve are:
+If no declared aggregate covers the query, the error names the aggregate to declare. You can use
 
-- no filter at all;
-- an equality or an `.in` on the aggregate's grouping field, or `||` alternatives of them:
+- no filter, or
+- an equality or an `.in` on the aggregate's grouping field, including combinations with `||`.
 
   ```swift
   try await store.query("purchase")
@@ -123,8 +119,7 @@ let positive = try await store.query("rating").filter("stars" >= 4).count()
 
 ## Totals per group
 
-`totals(_:metric:group:)` returns one `AggregateTotal` per group, folded over every hour the
-aggregate holds.
+`totals(_:metric:group:)` returns one `AggregateTotal` per group across all hours.
 
 ```swift
 let revenue = try await store.query("purchase")
@@ -185,25 +180,7 @@ let p95 = try await store.query("request").percentile(0.95, of: "latency")
 
 ## What aggregates cost
 
-Aggregates move cost from reads to writes. Every write to an entity with aggregates also updates
-them. Concurrent writes from many devices do not lose updates.
+Each aggregate adds work to every write. Declare only the aggregates you use and mark fields
+`.ungrouped` if you do not need automatic counts.
 
-Declare the aggregates your screens read, and mark the other fields `.ungrouped`.
-
-An aggregate can group by a field with many values, such as a device id. Give it `parts`, because
-one index record cannot hold tens of thousands of groups for a week. A read fetches one record per
-group and week, so its cost grows with the number of groups in the range.
-
-## Automatic growth of weekly indexes
-
-Each weekly part splits automatically and independently when adding keys would take its JSON
-above 750,000 bytes or after three consecutive save conflicts. The original page retains its keys.
-New keys follow a stable hash into two child pages, which can split again. A single key must fit
-on a page. Each week starts with the declared number of parts.
-
-An unfiltered read fetches one level at a time, batching pages across weeks and parts. Queries
-that specify group keys still go directly to the vectors. A split changes neither the vector IDs
-nor the number of shards that hold aggregate values.
-
-Older clients cannot read or update split pages. Upgrade all readers and writers sharing a database
-before using this version.
+Reading more groups costs more. If you only need a few groups, select them with `.equals` or `.in`.

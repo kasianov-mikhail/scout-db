@@ -15,8 +15,7 @@
 
 ## Description
 [ScoutDB](https://github.com/kasianov-mikhail/scout-db) adds entities, migrations, and structured queries on top of CloudKit. Define entities
-in code, query them with filters and sorting, aggregate without scanning, and evolve your
-schema freely — the CloudKit [schema](Schema) is uploaded once and never touched again.
+in code, filter and sort records, and calculate totals. Upload the CloudKit [schema](Schema) once per container.
 
 The full guides live in [docs](docs/README.md).
 
@@ -33,7 +32,7 @@ The full guides live in [docs](docs/README.md).
 | | | |
 |:-:|-|-|
 | 🗂 | **Schema** | Declare fields, constraints, and defaults with a chainable schema builder, then rename, retype, add, or remove fields as new schema versions — old records stay readable forever, nothing is ever re-imported. |
-| 🔍 | **Queries** | Filters, sorting, keyset pagination, and full-text search through a query builder, plus counters, sums, and extremes maintained on write so reads never scan raw records. |
+| 🔍 | **Queries** | Filter, sort and paginate records, or use full-text search. Get counts, sums, minimums and maximums. |
 | ⚙️ | **Reliability** | Writes that carry a uuid upsert, and concurrent writes never lose aggregate updates. |
 
 ## Requirements
@@ -52,13 +51,12 @@ dependencies: [
 ]
 ```
 
-The physical CloudKit schema ships as the [`Schema`](Schema) file at the repository root.
+The CloudKit [`Schema`](Schema) file is at the repository root.
 Upload it once per container through the
 [CloudKit Console](https://icloud.developer.apple.com/dashboard/): select your container, open
 **Schema**, and use **Import Schema** to upload the file to the Development environment.
 
-Deploy to Production from the CloudKit Console when ready. After that the file is frozen —
-every schema change in your app is a data change, not a re-import.
+Deploy to Production from the CloudKit Console when ready. Changes to your entities and fields require no further uploads.
 
 ## Usage
 
@@ -88,9 +86,7 @@ try await store.schema("purchase")
     .create()
 ```
 
-Fields marked `.payload` skip server-side filtering — use it for everything you never
-filter on. `.sum` keeps a running total of `amount` per product, which the aggregate reads
-below are answered from.
+Use `.payload` for fields you rarely filter on and never sort by. Here, `.sum` lets you read revenue per product.
 
 ### Write and query
 
@@ -126,8 +122,7 @@ let products = try await store.query("purchase")
     .take(20)
 ```
 
-Aggregates are kept up to date on write, so a total or a series does not scan the records.
-`series` returns one point per hour; roll them up into days or weeks on the client.
+Use `totals` for revenue per product and `series` for hourly revenue. Combine hourly points for daily or weekly totals.
 
 ```swift
 let revenue = try await store.query("purchase")
@@ -140,9 +135,7 @@ let hourly = try await store.query("purchase")
 
 ## Testing without a container
 
-The package ships a second library, `ScoutDBTesting`, whose `InMemoryDatabase` implements the
-same `CloudDatabase` protocol the real one does — so a test drives the whole store, schema
-publishing included, without a network or an iCloud account:
+Use `InMemoryDatabase` from `ScoutDBTesting` to test your store without a network or an iCloud account.
 
 ```swift
 import ScoutDBTesting

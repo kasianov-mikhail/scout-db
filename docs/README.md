@@ -1,13 +1,13 @@
 # ScoutDB documentation
 
-ScoutDB adds entities, schema versions, structured queries and write-time aggregates on top of the
+ScoutDB adds entities, schema versions, structured queries and aggregates to the
 CloudKit public database. These guides cover the public API of the `ScoutDB` and `ScoutDBTesting`
 libraries.
 
 | Guide | What it covers |
 |-|-|
 | [Getting started](getting-started.md) | Installing the package, uploading the CloudKit schema, connecting a store, checking the iCloud account. |
-| [Schema](schema.md) | Entities, field types, constraints, payload fields and slot limits. |
+| [Schema](schema.md) | Entities, field types, constraints, payload fields and field limits. |
 | [Schema evolution](schema-evolution.md) | Publishing new versions, what `update()` does to each field, and migrations. |
 | [Records](records.md) | Writing, upserting and fetching records, `RecordValue`, typed access, lists and assets. |
 | [Queries](queries.md) | Filters, operators, disjunctions, sorting, limits and keyset pagination. |
@@ -19,12 +19,9 @@ libraries.
 - **Entity.** A named record type, such as `purchase`. A new entity or field never needs a schema
   upload.
 - **Field.** A name, a [type](schema.md#field-types) and optional
-  [constraints](schema.md#constraints). A field lives in a *slot*, a typed column the server can
-  filter and sort on, or in a *payload* slot that only the client reads.
-- **Version.** Every `create()` or `update()` publishes a version of the entity. A record keeps the
-  version it was written under and decodes through it forever.
-- **Aggregate.** A counter, sum, minimum, maximum or histogram that every write keeps up to date.
-  Reading it does not scan the records.
+  [constraints](schema.md#constraints).
+- **Version.** Each `create()` or `update()` publishes an entity version. Older records stay readable.
+- **Aggregate.** A count, sum, minimum, maximum or histogram that updates as you write records.
 
 ```swift
 import CloudKit

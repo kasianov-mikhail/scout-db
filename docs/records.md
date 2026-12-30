@@ -41,8 +41,7 @@ let one = try await store.fetch(uuid: uuid)
 let several = try await store.fetch(entity: "purchase", uuids: uuids)
 ```
 
-- `fetch(uuid:)` resolves the entity from the record and returns `nil` when nothing is stored under
-  the uuid.
+- `fetch(uuid:)` returns the record or `nil` if no record has that uuid.
 - `fetch(entity:uuids:)` skips missing uuids and records of other entities, and returns the rest
   sorted by uuid.
 

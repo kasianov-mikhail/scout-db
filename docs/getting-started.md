@@ -44,10 +44,8 @@ let registry = SchemaRegistry(database: database)
 let store = EntityStore(database: database, registry: registry)
 ```
 
-- `SchemaRegistry` loads and caches entity definitions. Create one per database and share it.
-- `EntityStore` is a small value. Pass it around freely; every store over the same registry sees the
-  same schemas.
-- Both take any `CloudDatabase`. `CKDatabase` conforms out of the box, and `ScoutDBTesting` ships an
+- Share one `SchemaRegistry` across all stores that use the same database.
+- Both `EntityStore` and `SchemaRegistry` accept any `CloudDatabase`. `CKDatabase` conforms out of the box, and `ScoutDBTesting` ships an
   in-memory implementation.
 
 ## Check the iCloud account
