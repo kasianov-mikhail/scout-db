@@ -67,7 +67,7 @@ try await store.query("purchase")
 | `~~` | `.contains` | on a `.stringList`: contains the element. On a `.string`: contains the substring (checked on the client). |
 | | `.in` | equals one of the listed values. |
 | | `.notIn` | equals none of the listed values. |
-| | `.search` | contains all the words of the value. `.text` fields in a slot only. |
+| | `.search` | contains all the words of the value. Requires a `.text` field without `.payload`. |
 
 ```swift
 try await store.query("post")
@@ -78,9 +78,9 @@ try await store.query("post")
 
 ### Server and client
 
-A filter on a [payload field](schema.md#slots-and-payload-fields), and a substring `~~` on a
-`.string` field, run on the device. The device still downloads every record that the other filters
-match, so keep at least one other filter on large entities.
+Filters on [payload fields](schema.md#field-limits-and-payload-fields) and substring searches
+on `.string` fields do not reduce downloads. On large entities, add a selective server-side
+filter, such as equality on a product ID.
 
 A filter on an `.asset` field throws.
 
@@ -94,8 +94,8 @@ try await store.query("log")
     .take(50)
 ```
 
-Each alternative costs one request, and `(a || b) && (c || d)` makes four. Equalities over the
-**same** field merge into one, so `"level" == "error" || "level" == "fatal"` costs one request.
+Combining alternatives can increase request costs. For example, `(a || b) && (c || d)` can cost
+four requests, while `"level" == "error" || "level" == "fatal"` costs one.
 
 ## Sorting
 
@@ -109,8 +109,7 @@ try await store.query("purchase")
     .take(20)
 ```
 
-The sorted field must be in a slot and have a sortable type: `.string`, `.text`, `.int`, `.double`
-or `.timestamp`. Payload fields cannot be sorted.
+You can sort by `.string`, `.text`, `.int`, `.double` and `.timestamp` fields unless marked `.payload`.
 
 ## Limits
 
@@ -143,6 +142,6 @@ while let cursor = page.cursor {
 Requirements:
 
 - exactly one `sort` clause;
-- the sorted field is a scalar in a slot.
+- a [sortable field](#sorting).
 
 Disjunctions are allowed. A `FieldCursor` is `Codable`, so you can store it and continue later.

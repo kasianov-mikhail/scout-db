@@ -17,8 +17,7 @@ Add it to the test target only:
 
 ## InMemoryDatabase
 
-`InMemoryDatabase` implements the same `CloudDatabase` protocol as `CKDatabase` and evaluates the same
-`CKQuery` predicates and sort descriptors. Wire it exactly like the real database:
+Pass an `InMemoryDatabase` wherever your code expects a `CloudDatabase`.
 
 ```swift
 import ScoutDB
