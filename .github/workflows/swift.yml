@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   lint:
-    runs-on: macos-26
+    runs-on: &macos ${{ github.run_attempt > 1 && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 5
 
     steps:
@@ -25,7 +25,7 @@ jobs:
         run: xcrun swift-format lint --strict --recursive Sources Tests
 
   test:
-    runs-on: macos-26
+    runs-on: *macos
     timeout-minutes: 15
 
     steps:
