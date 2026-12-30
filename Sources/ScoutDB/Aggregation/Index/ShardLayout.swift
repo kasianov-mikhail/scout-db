@@ -22,8 +22,13 @@ struct ShardLayout {
         for (slot, count) in lost where count >= growthThreshold {
             let index = slot.headIndex
             let key = String(slot.week.millisecondsSince1970)
-            let standing = raised[index]?[key] ?? plans[slot.aggregate]?.count(week: slot.week) ?? 1
+            let standing = plans[slot.aggregate]?.count(week: slot.week) ?? 1
 
+            guard standing > 0, standing <= Int.max / 2 else {
+                continue
+            }
+
+            // Every contended slot in the batch starts from the same weekly plan.
             raised[index, default: [:]][key] = standing * 2
         }
 
