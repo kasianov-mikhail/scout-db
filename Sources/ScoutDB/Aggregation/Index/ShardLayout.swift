@@ -28,17 +28,17 @@ struct ShardLayout {
             let grouped = plan?.aggregate.groupBy != nil || plan?.aggregate.measure?.histogram != nil
             let key = grouped ? vector.shardKey : String(slot.week.millisecondsSince1970)
 
-            let standing = max(1, plan?.count(for: vector) ?? 1)
+            let standing = plan?.count(for: vector) ?? 1
             // A weekly increase from another writer does not signal contention in this group.
             let floor = max(1, plan?.count(week: slot.week) ?? 1)
             let accelerate = grouped && standing > floor && standing < acceleratedGrowthLimit
             let threshold = accelerate ? acceleratedThreshold : growthThreshold
 
-            guard count >= threshold, standing <= Int.max / 2 else {
+            guard count >= threshold, standing > 0, standing <= Int.max / 2 else {
                 continue
             }
 
-            // Several shards of the same group can lose races in one batch.
+            // Start from the same plan for every slot so each group or week doubles only once.
             raised[index, default: [:]][key] = standing * 2
         }
 

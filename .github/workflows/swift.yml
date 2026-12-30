@@ -40,7 +40,7 @@ jobs:
         run: |
           release=6d0c8ff6a2c81fd0884d50363b56530c9adac6a5
           recovery=8ed2c190052f10e41f5afebdecb0130e7b109e62
-          reader=262d6db641e8855a1f5ef92abf0459f0c8235ddf
+          reader=55a3c2e1c7d74bffd0c7c44b5e0703096317fd6f
           for revision in "$release" "$recovery" "$reader"; do
             echo "Testing against $revision"
             suite=$(mktemp -d .build/compatibility.XXXXXX)

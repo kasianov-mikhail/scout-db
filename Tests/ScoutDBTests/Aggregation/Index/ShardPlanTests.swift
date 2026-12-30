@@ -174,4 +174,64 @@ struct ShardPlanTests {
         #expect(plan.shards(for: VectorKey(group: "other", week: week)) == 0..<1)
         #expect(plan.count(week: week) == nil)
     }
+
+    @Test("Each contended group doubles independently in a bare week", arguments: [2, 10, 20, 30])
+    func oneIncreasePerGroup(_ count: Int) {
+        let layout = ShardLayout([shardPlan(shards: nil)])
+        let slots = (0..<count).map { slot(aggregate: "by_product", group: "product-\($0)") }
+        let lost = Dictionary(uniqueKeysWithValues: slots.map { ($0, 3) })
+        let expected = Dictionary(uniqueKeysWithValues: slots.map { (key + "|" + $0.group, 2) })
+
+        let raised = layout.raised(lost: lost)
+
+        #expect(raised == [slots[0].headIndex: IndexPage(weeks: [], groups: [], shards: expected)])
+    }
+
+    @Test("Contended shards of an ungrouped aggregate double the week only once", arguments: [2, 10, 20, 30])
+    func oneIncreasePerWeek(_ count: Int) {
+        let plan = ShardPlan(aggregate: AggregateDefinition(shards: 32), head: nil)
+        let slots = (0..<count).map {
+            VectorSlot(entity: "payment", aggregate: plan.aggregate.name, group: "", shard: $0, part: 0, week: week)
+        }
+        let lost = Dictionary(uniqueKeysWithValues: slots.map { ($0, 3) })
+
+        let raised = ShardLayout([plan]).raised(lost: lost)
+
+        #expect(raised == [slots[0].headIndex: IndexPage(weeks: [], groups: [], shards: [key: 64])])
+    }
+
+    @Test("Groups, weeks and aggregates grow independently from their current widths")
+    func independentIncreases() {
+        let products = shardPlan(shards: 4, grown: [key: 16, key + "|app": 32])
+        let regions = ShardPlan(aggregate: AggregateDefinition(group: "region"), head: nil)
+        let layout = ShardLayout([products, regions])
+        let first = slot(aggregate: "by_product", group: "app")
+        let second = slot(aggregate: "by_product", group: "book")
+        let next = VectorSlot(entity: "payment", aggregate: "by_product", group: "app", shard: 1, part: 0, week: other)
+        let region = slot(aggregate: "by_region", group: "eu")
+
+        let raised = layout.raised(lost: [first: 2, second: 6, next: 3, region: 3])
+
+        #expect(raised[first.headIndex]?.shards == [key + "|app": 64, key + "|book": 32, "\(other.millisecondsSince1970)|app": 8])
+        #expect(raised[region.headIndex]?.shards == [key + "|eu": 2])
+    }
+
+    @Test("An invalid or overflowing weekly width cannot be doubled", arguments: [-1, 0, Int.max / 2 + 1])
+    func unsafeWeeklyWidth(_ width: Int) {
+        let layout = ShardLayout([shardPlan(shards: nil, grown: [key: width])])
+        let hot = slot(aggregate: "by_product", group: "app")
+
+        #expect(layout.raised(lost: [hot: 3]).isEmpty)
+    }
+
+    @Test("An overflowing group does not block growth in another group")
+    func overflowingGroup() {
+        let plan = shardPlan(shards: 4, grown: [key + "|app": Int.max / 2 + 1])
+        let app = slot(aggregate: "by_product", group: "app")
+        let book = slot(aggregate: "by_product", group: "book")
+
+        let raised = ShardLayout([plan]).raised(lost: [app: 3, book: 3])
+
+        #expect(raised[app.headIndex]?.shards == [key + "|book": 8])
+    }
 }
